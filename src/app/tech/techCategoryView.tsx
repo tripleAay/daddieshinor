@@ -214,7 +214,7 @@
                 <NewsletterCard
                   badgeText="Daddieshinor Letters"
                   title="Stay Sharp on Tech"
-                  subtitle="Fresh insights on identity, positioning, trust, and memorable design systems."
+                  subtitle="Technology, innovation, and the systems shaping how we live, work, and connect."
                   buttonText="Subscribe"
                 />
               </div>

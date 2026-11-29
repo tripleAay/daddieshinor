@@ -165,7 +165,7 @@ export default function CultureCategoryView({ posts }: { posts: CardPost[] }) {
             <NewsletterCard
               badgeText="Daddieshinor Letters"
               title="Stay Sharp on Culture"
-              subtitle="Fresh insights on identity, positioning, trust, and memorable design systems."
+              subtitle="Exploring the ideas, identities, and cultural shifts shaping our world."
               buttonText="Subscribe"
             />
 

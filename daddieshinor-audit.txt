@@ -1,0 +1,3521 @@
+﻿
+========== src/app/lib/wordpress.tsx ==========
+
+import { decodeHtml } from "@/lib/decode-html";
+
+const WP_URL = process.env.NEXT_PUBLIC_WP_URL!;
+
+export async function getPosts() {
+  const res = await fetch(
+    `${WP_URL}/wp-json/wp/v2/posts?_embed&per_page=10&status=publish&orderby=date&order=desc`,
+    {
+      next: { revalidate: 60 },
+      headers: {
+        "Content-Type": "application/json",
+      },
+    }
+  );
+
+  if (!res.ok) {
+    console.error("WordPress fetch failed:", res.status, res.statusText);
+    throw new Error("Failed to fetch posts");
+  }
+
+  const posts = await res.json();
+
+  return posts.map((post: any) => ({
+    id: post.id,
+    slug: post.slug,
+    title: decodeHtml(post.title.rendered),
+    excerpt: post.excerpt.rendered,
+    date: post.date,
+
+    // ✅ SAFE FEATURED IMAGE EXTRACTION
+    featuredImage:
+      post._embedded?.["wp:featuredmedia"]?.[0]?.source_url ?? null,
+
+    // optional extras
+    categories: post.categories,
+    author: post._embedded?.author?.[0]?.name ?? "Admin",
+  }));
+}
+
+
+========== src/app/api/wp-proxy/route.tsx ==========
+
+import { NextRequest, NextResponse } from "next/server";
+
+export const runtime = "nodejs"; // ✅ ensure Node runtime (not Edge)
+
+export async function GET(request: NextRequest) {
+  const wpBase = process.env.WP_URL;
+
+  if (!wpBase) {
+    return NextResponse.json({ error: "WP_URL is not set" }, { status: 500 });
+  }
+
+  const path = request.nextUrl.searchParams.get("path");
+  if (!path || !path.startsWith("/")) {
+    return NextResponse.json(
+      { error: "Invalid path (must start with /)" },
+      { status: 400 }
+    );
+  }
+
+  const upstream = new URL(path, wpBase).toString();
+
+  try {
+    const res = await fetch(upstream, {
+      headers: {
+        Accept: "application/json",
+        // ✅ some hosts block “unknown” clients; a UA helps
+        "User-Agent": "Mozilla/5.0 (NextProxy)",
+      },
+      cache: "no-store",
+    });
+
+    const body = await res.text();
+    const contentType = res.headers.get("content-type") || "";
+
+    if (!res.ok) {
+      return NextResponse.json(
+        {
+          error: `WordPress returned ${res.status}`,
+          upstream,
+          preview: body.slice(0, 400),
+        },
+        { status: res.status }
+      );
+    }
+
+    return new NextResponse(body, {
+      status: 200,
+      headers: {
+        "content-type": contentType.includes("application/json")
+          ? "application/json; charset=utf-8"
+          : contentType || "text/plain; charset=utf-8",
+      },
+    });
+  } catch (e: any) {
+    // ✅ THIS is the key: show the real network/TLS error
+    return NextResponse.json(
+      {
+        error: "Proxy fetch failed",
+        upstream,
+        name: e?.name,
+        message: e?.message,
+        code: e?.code,
+        cause: e?.cause ? String(e.cause) : undefined,
+      },
+      { status: 502 }
+    );
+  }
+}
+
+
+========== src/lib/reliablePosts.ts ==========
+
+// Shared client-side recovery for intermittent WordPress proxy failures.
+export async function fetchPostsReliably(path: string, signal: AbortSignal): Promise<unknown> {
+  const url = `/api/wp-proxy?path=${encodeURIComponent(path)}`;
+  const waits = [0, 2000, 5000];
+  let lastError: unknown;
+  for (let i = 0; i < waits.length; i++) {
+    if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
+    if (waits[i]) await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, waits[i]);
+      function onAbort() { clearTimeout(timer); reject(new DOMException("Cancelled", "AbortError")); }
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    const timeout = setTimeout(() => controller.abort(), 25000);
+    try {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) {
+        if (response.status < 500 && response.status !== 408 && response.status !== 429)
+          throw new Error(`WordPress returned ${response.status}`);
+        lastError = new Error(`WordPress temporarily unavailable (${response.status})`);
+        continue;
+      }
+      return await response.json();
+    } catch (error) {
+      if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
+      lastError = error;
+      if (error instanceof Error && /WordPress returned 4\d\d/.test(error.message)) break;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+  throw lastError ?? new Error("Unable to load articles");
+}
+
+
+========== src/lib/normalize-wordpress.ts ==========
+
+
+import { cleanText } from "./decode-html";
+
+interface RenderedField {
+  rendered: string;
+}
+
+interface WordPressPost {
+  id: number;
+  title: RenderedField;
+  excerpt?: RenderedField;
+  content?: RenderedField;
+}
+
+export function normalizeWordPressPost<T extends WordPressPost>(
+  post: T
+): T {
+  return {
+    ...post,
+
+    title: {
+      ...post.title,
+      rendered: cleanText(post.title.rendered),
+    },
+  };
+}
+
+export function normalizeWordPressPosts<T extends WordPressPost>(
+  posts: T[]
+): T[] {
+  return posts.map(normalizeWordPressPost);
+}
+
+========== src/lib/decode-html.ts ==========
+
+
+import { decode } from "he";
+
+export function decodeHtml(
+  value?: string | null
+): string {
+  return decode(value ?? "");
+}
+
+export function cleanText(
+  value?: string | null
+): string {
+  return decodeHtml(
+    (value ?? "").replace(/<[^>]*>/g, " ")
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function cleanExcerpt(
+  value?: string | null,
+  maxLength = 180
+): string {
+  const text = cleanText(value);
+
+  if (text.length <= maxLength) {
+    return text;
+  }
+
+  const truncated = text.slice(0, maxLength);
+  const lastSpace = truncated.lastIndexOf(" ");
+
+  return (
+    (lastSpace > 0
+      ? truncated.slice(0, lastSpace)
+      : truncated) + "…"
+  );
+}
+
+========== src/components/CategoryIndexPage.tsx ==========
+
+// components/CategoryIndexPage.tsx
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import Image from "next/image";
+import { CalendarDays, ChevronRight, AlertCircle, Sparkles, Facebook, Twitter, Link2, Handshake } from "lucide-react";
+import { useGlobalLoader } from "@/components/global-loader";
+import Header from "@/components/header";
+
+// ShareIcon component (same as your PostLayout)
+type ShareIconProps = {
+  href: string;
+  label: string;
+  children: React.ReactNode;
+};
+
+function ShareIcon({ href, label, children }: ShareIconProps) {
+  return (
+    <a
+      href={href}
+      aria-label={label}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-black/10 bg-white text-black shadow-sm hover:bg-zinc-50 hover:shadow transition dark:border-white/10 dark:bg-zinc-900 dark:text-white dark:hover:bg-zinc-800"
+    >
+      {children}
+    </a>
+  );
+}
+
+// ────────────────────────────────────────────────
+// TYPES & CONFIG
+// ────────────────────────────────────────────────
+type WPPost = {
+  id: number;
+  slug: string;
+  date: string;
+  title: { rendered: string };
+  excerpt?: { rendered: string };
+  _embedded?: {
+    "wp:featuredmedia"?: Array<{
+      source_url: string;
+      alt_text: string;
+      media_details?: { sizes?: Record<string, { source_url: string }> };
+    }>;
+  };
+};
+
+type MappedPost = {
+  href: string;
+  title: string;
+  excerpt: string;
+  date: string;
+  image: string;
+  alt: string;
+};
+
+type Props = {
+  title: string;
+  description?: string;
+  categoryId: number;
+};
+
+const WP_BASE_URL = process.env.NEXT_PUBLIC_WP_URL || "https://daddieshinor.com";
+const PER_PAGE = 9;
+const ACCENT = "#968e68";
+
+// ────────────────────────────────────────────────
+// HELPERS
+// ────────────────────────────────────────────────
+function cleanText(input: unknown): string {
+  if (typeof input !== "string") return "";
+  return input
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatDate(dateStr: string): string {
+  const d = new Date(dateStr);
+  return d.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export default function CategoryIndexPage({ title, description, categoryId }: Props) {
+  const [posts, setPosts] = useState<MappedPost[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
+
+  const { start, stop } = useGlobalLoader();
+  const didFirstLoadRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function fetchPosts() {
+      const isFirstLoad = !didFirstLoadRef.current && page === 1;
+
+      try {
+        setLoading(true);
+        setError(null);
+        if (isFirstLoad) start();
+
+        const url = `${WP_BASE_URL}/wp-json/wp/v2/posts?_embed&categories=${categoryId}&per_page=${PER_PAGE}&page=${page}&orderby=date&order=desc&status=publish`;
+
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) {
+          if (res.status === 400) {
+            setHasMore(false);
+            return;
+          }
+          throw new Error(`API error: ${res.status}`);
+        }
+
+        const data: WPPost[] = await res.json();
+        if (!Array.isArray(data) || data.length === 0) {
+          setHasMore(false);
+          return;
+        }
+
+        const mapped: MappedPost[] = data.map((p) => {
+          const media = p._embedded?.["wp:featuredmedia"]?.[0];
+          const image =
+            media?.media_details?.sizes?.medium_large?.source_url ||
+            media?.source_url ||
+            "/fallback.jpg";
+
+          return {
+            href: `/essays/${p.slug}`,
+            title: cleanText(p.title.rendered) || "Untitled",
+            excerpt: cleanText(p.excerpt?.rendered || "").slice(0, 120) + "...",
+            date: formatDate(p.date),
+            image,
+            alt: media?.alt_text || cleanText(p.title.rendered),
+          };
+        });
+
+        if (!cancelled) {
+          setPosts((prev) => {
+            const seen = new Set(prev.map((p) => p.href));
+            const next = mapped.filter((m) => !seen.has(m.href));
+            return [...prev, ...next];
+          });
+          setHasMore(data.length === PER_PAGE);
+        }
+
+        if (isFirstLoad) didFirstLoadRef.current = true;
+      } catch (e) {
+        console.error(e);
+        if (!cancelled) setError("Couldn't load posts right now.");
+      } finally {
+        if (!cancelled) setLoading(false);
+        if (isFirstLoad && !cancelled) stop();
+      }
+    }
+
+    fetchPosts();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [categoryId, page, start, stop]);
+
+  const hasAny = posts.length > 0;
+
+  // Hardcoded newsletter values
+  const newsletterTitle = "Stay Close";
+  const newsletterSubtitle = "A short note when something is worth thinking about. No spam. No noise.";
+
+  return (
+    <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 relative">
+      {/* Fixed Header */}
+      <div className="fixed top-0 left-0 right-0 z-50 border-b border-zinc-200 bg-white/85 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-950/80">
+        <Header />
+      </div>
+
+      {/* Spacer */}
+      <div className="h-20 lg:h-24" />
+
+      {/* Full-width container */}
+      <div className="mx-auto max-w-[1320px] px-6 pb-16 pt-10">
+        <div className="grid grid-cols-12 gap-10 relative">
+          {/* FIXED LEFT RAIL – Identity + Share */}
+          <aside className="col-span-12 hidden md:block md:col-span-3 lg:col-span-2 xl:fixed xl:top-[80px] xl:left-0 xl:h-[calc(100vh-80px)] xl:overflow-hidden xl:z-20">
+            <div className="h-full overflow-y-auto scrollbar-hide">
+              <div className="space-y-8 p-6 lg:p-8 xl:p-6">
+                {/* Identity */}
+                <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-zinc-900/40">
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="text-black/70 dark:text-white/70">By</span>
+                    <span className="inline-flex items-center rounded-full border border-black/20 bg-white px-3 py-1 text-xs font-extrabold uppercase tracking-wider dark:border-white/15 dark:bg-zinc-950">
+                      Shina Hustle
+                    </span>
+                  </div>
+
+                  <div className="mt-5">
+                    <span className="inline-flex items-center gap-2 rounded-full border border-black/20 bg-white px-4 py-1.5 text-xs font-black uppercase tracking-widest dark:border-white/15 dark:bg-zinc-950">
+                      <Sparkles className="h-4 w-4 text-[#968e68]" />
+                      {title}
+                    </span>
+                  </div>
+
+                  <p className="mt-4 text-xs leading-relaxed text-black/60 dark:text-white/60">
+                    Daddieshinor is where tech moves become thought moves.
+                  </p>
+                </div>
+
+                {/* Share */}
+                <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-zinc-900/40">
+                  <p className="text-xs font-black tracking-[0.24em] uppercase text-black/70 dark:text-white/70">
+                    Share Category
+                  </p>
+
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <ShareIcon
+                      href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(typeof window !== "undefined" ? window.location.href : "")}`}
+                      label="Share on Facebook"
+                    >
+                      <Facebook className="h-5 w-5" />
+                    </ShareIcon>
+
+                    <ShareIcon
+                      href={`https://twitter.com/intent/tweet?url=${encodeURIComponent(typeof window !== "undefined" ? window.location.href : "")}&text=${encodeURIComponent(title)}`}
+                      label="Share on X"
+                    >
+                      <Twitter className="h-5 w-5" />
+                    </ShareIcon>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = typeof window !== "undefined" ? window.location.href : "";
+                        navigator.clipboard.writeText(url);
+                      }}
+                      className="inline-flex h-9 items-center gap-2 rounded-full border border-black/10 bg-white px-3 text-xs font-extrabold uppercase tracking-wider text-black shadow-sm hover:bg-zinc-50 hover:shadow transition dark:border-white/10 dark:bg-zinc-900 dark:text-white dark:hover:bg-zinc-800"
+                      aria-label="Copy link"
+                    >
+                      <Link2 className="h-4 w-4" />
+                      Copy
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          {/* CENTER CONTENT – scrollable */}
+          <main className="col-span-12 md:col-span-6 lg:col-span-7 xl:col-span-8 xl:ml-[16.666%] xl:mr-[25%]">
+            {/* Category Header */}
+            <div className="mb-12">
+              <h1 className="text-4xl md:text-5xl lg:text-6xl font-black tracking-tight text-black dark:text-white">
+                {title}
+              </h1>
+              {description && (
+                <p className="mt-4 max-w-3xl text-lg md:text-xl text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                  {description}
+                </p>
+              )}
+              <div className="mt-6 h-1.5 w-32 bg-black dark:bg-white rounded-full" />
+            </div>
+
+            {/* Error */}
+            {error && (
+              <div className="mb-10 rounded-2xl border border-red-200/50 bg-red-50/50 p-6 text-red-700 dark:border-red-800/50 dark:bg-red-950/30 dark:text-red-300">
+                <div className="flex items-center gap-3">
+                  <AlertCircle className="h-5 w-5" />
+                  <p>{error}</p>
+                </div>
+              </div>
+            )}
+
+            {/* Loading skeleton */}
+            {loading && !posts.length ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="h-80 rounded-2xl bg-zinc-100 dark:bg-zinc-800 animate-pulse" />
+                ))}
+              </div>
+            ) : !posts.length && !loading && !error ? (
+              <div className="py-20 text-center text-zinc-600 dark:text-zinc-400">
+                <p className="text-xl font-medium">No posts found in this category yet.</p>
+                <p className="mt-3">Check back soon or explore other sections.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                {posts.map((post) => (
+                  <Link
+                    key={post.href}
+                    href={post.href}
+                    className="
+                      group block overflow-hidden rounded-2xl border border-zinc-200/70
+                      bg-white shadow-sm transition-all duration-300
+                      hover:border-[#968e68]/40 hover:shadow-xl hover:-translate-y-1
+                      dark:border-zinc-800/70 dark:bg-zinc-900/60 dark:hover:border-[#968e68]/50
+                    "
+                  >
+                    {/* Featured Image */}
+                    <div className="relative aspect-[16/10] overflow-hidden">
+                      <Image
+                        src={post.image}
+                        alt={post.alt}
+                        fill
+                        className="object-cover transition-transform duration-500 group-hover:scale-105"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-black/10 to-transparent" />
+                    </div>
+
+                    {/* Content */}
+                    <div className="p-6">
+                      <h3 className="text-xl font-bold leading-tight text-black dark:text-white group-hover:text-[#968e68] transition-colors line-clamp-2">
+                        {post.title}
+                      </h3>
+
+                      <p className="mt-3 text-sm text-zinc-600 dark:text-zinc-400 line-clamp-3">
+                        {post.excerpt}
+                      </p>
+
+                      <div className="mt-5 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                        <time className="flex items-center gap-1.5">
+                          <CalendarDays className="h-3.5 w-3.5" />
+                          {post.date}
+                        </time>
+                        <span className="inline-flex items-center rounded-full bg-[#968e68]/10 px-3 py-1 text-xs font-medium text-[#968e68] dark:bg-[#968e68]/20">
+                          {title}
+                        </span>
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+
+            {/* Load More */}
+            {hasMore && !loading && hasAny && (
+              <div className="mt-16 flex justify-center">
+                <button
+                  onClick={() => setPage((p) => p + 1)}
+                  disabled={loading}
+                  className="
+                    inline-flex items-center gap-2 rounded-full border border-zinc-300
+                    bg-white px-8 py-4 text-sm font-semibold text-black
+                    hover:bg-[#968e68]/10 hover:border-[#968e68] hover:text-[#968e68]
+                    disabled:opacity-50 disabled:cursor-not-allowed transition
+                    dark:border-zinc-700 dark:bg-zinc-900 dark:text-white
+                    dark:hover:bg-[#968e68]/10 dark:hover:border-[#968e68] dark:hover:text-[#a8a07a]
+                  "
+                >
+                  Load more posts
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+
+            {loading && hasAny && (
+              <div className="mt-12 text-center text-zinc-500 dark:text-zinc-400">
+                Loading more...
+              </div>
+            )}
+          </main>
+
+          {/* FIXED RIGHT RAIL – Newsletter + Partner (reduced width) */}
+          <aside className="col-span-12 md:col-span-3 lg:col-span-3 xl:fixed xl:top-[80px] xl:right-0 xl:w-[25%] xl:max-w-[320px] xl:h-[calc(100vh-80px)] xl:overflow-hidden xl:z-20">
+            <div className="h-full overflow-y-auto scrollbar-hide">
+              <div className="space-y-6 p-6 lg:p-8 xl:p-6">
+                {/* Newsletter card – narrower */}
+                <div className="rounded-2xl border border-zinc-300 bg-[#f4f3dc] p-6 shadow-sm dark:border-zinc-700 dark:bg-zinc-900/70">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-black/10 bg-white px-3 py-1 text-[11px] font-black uppercase tracking-widest text-black/80 dark:border-white/10 dark:bg-zinc-950 dark:text-white/80">
+                    Daddieshinor Letters
+                  </div>
+
+                  <h3 className="mt-4 text-xl font-black leading-tight">{newsletterTitle}</h3>
+
+                  <p className="mt-2 text-sm leading-relaxed text-black/70 dark:text-white/70">
+                    {newsletterSubtitle}
+                  </p>
+
+                  <form className="mt-5 flex flex-col gap-3" onSubmit={(e) => e.preventDefault()}>
+                    <input
+                      type="email"
+                      placeholder="Email Address"
+                      className="h-11 w-full rounded-xl border border-black/20 bg-white px-4 text-sm outline-none focus:ring-2 focus:ring-orange-500/25 dark:border-white/15 dark:bg-zinc-800 dark:focus:ring-orange-400/25"
+                    />
+                    <button
+                      type="submit"
+                      className="h-11 w-full rounded-xl bg-black px-6 text-sm font-black text-white hover:bg-black/90 dark:bg-white dark:text-black dark:hover:bg-white/90"
+                    >
+                      Subscribe
+                    </button>
+                  </form>
+
+                  <div className="mt-6 flex justify-end text-[11px] text-black/45 dark:text-white/45">
+                    <span>powered by fynaro tech</span>
+                  </div>
+                </div>
+
+                {/* Partner tile – narrower */}
+                <div className="rounded-2xl border border-black/10 bg-white p-6 shadow-sm dark:border-white/10 dark:bg-zinc-900/40">
+                  <div className="flex items-start gap-3">
+                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-orange-500/10 ring-1 ring-orange-500/20 dark:bg-orange-500/15 dark:ring-orange-400/20">
+                      <Handshake className="h-5 w-5 text-orange-600 dark:text-orange-400" />
+                    </span>
+
+                    <div>
+                      <p className="text-xs font-black uppercase tracking-[0.24em] text-black/70 dark:text-white/70">
+                        Partner with Daddieshinor
+                      </p>
+                      <p className="mt-2 text-sm leading-relaxed text-black/75 dark:text-white/75">
+                        Thoughtful brands supporting thoughtful readers.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+========== src/app/tech/page.tsx ==========
+
+import { Metadata } from "next";
+import TechCategoryView from "./techCategoryView";
+
+import { CATEGORY_CONFIG } from "@/app/lib/categories";
+import {
+  buildCategoryMetadata,
+  renderCategoryPage,
+} from "@/app/lib/createCategoryPage";
+
+const config = CATEGORY_CONFIG.tech;
+
+export const metadata: Metadata = buildCategoryMetadata(config);
+
+export default async function TechPage() {
+  return renderCategoryPage(config, TechCategoryView);
+}
+
+========== src/app/tech/techCategoryView.tsx ==========
+
+  "use client";
+
+  import Image from "next/image";
+  import Link from "next/link";
+  import { useMemo } from "react";
+  import Header from "@/components/header";
+  import { Breadcrumb } from "@/components/bedcrumb";
+  import NewsletterCard from "@/components/newsletterCard";
+  import MobileAllPosts from "@/components/headlines/MobileAllPosts";
+  import HeadlineLayout from "@/components/headlines/HeadlineLayout";
+  import Footer from "@/components/footer";
+  import { Sparkles, ArrowLeft } from "lucide-react";
+
+  type CardPost = {
+    id: number;
+    href: string;
+    title: string;
+    excerpt: string;
+    dateLabel: string;
+    image: string;
+    alt: string;
+  };
+
+  export default function TechCategoryView({ posts }: { posts: CardPost[] }) {
+    const featured = useMemo(() => posts?.[0], [posts]);
+    const rest = useMemo(() => (posts?.length ? posts.slice(1) : []), [posts]);
+
+    return (
+     <article className="ds-category-page min-h-screen flex flex-col bg-[#D9DCD6] text-black dark:bg-zinc-950 dark:text-white">
+        {/* Header */}
+      <div className="sticky top-0 z-50 flex-none border-b border-zinc-200/80 bg-white/90 backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/90">
+  <Header />
+</div>
+
+        {/* Locked viewport body */}
+       <div className="flex-1">
+          <div className="mx-auto h-full w-full max-w-[1320px] px-4 sm:px-6 lg:px-8 grid grid-cols-12 gap-0 lg:gap-6">
+            {/* LEFT RAIL */}
+            <aside className="hidden md:flex md:col-span-3 lg:col-span-2 flex-col gap-5 py-8 overflow-hidden">
+              <div className="rounded-2xl border border-black/10 bg-white/80 p-5 shadow-sm backdrop-blur-sm dark:border-white/10 dark:bg-zinc-900/50">
+                <div className="inline-flex items-center gap-2 rounded-full border border-black/20 bg-white px-4 py-1.5 text-xs font-black uppercase tracking-widest dark:border-white/15 dark:bg-zinc-950">
+                  <Sparkles className="h-4 w-4 text-[#827c5b] dark:text-[#c5bc8d]" />
+                  Tech
+                </div>
+
+                <p className="mt-4 text-xs leading-relaxed text-black/60 dark:text-white/60">
+                  Signals, shifts, and real implications — tech explained with human meaning.
+                </p>
+
+                <div className="mt-5 text-xs font-semibold text-black/70 dark:text-white/70">
+                  {posts?.length ? `${posts.length} posts` : "No posts yet"}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-black/10 bg-white/80 p-5 shadow-sm backdrop-blur-sm dark:border-white/10 dark:bg-zinc-900/50">
+                <p className="text-xs font-black uppercase tracking-[0.20em] text-black/60 dark:text-white/60">
+                  Tech Notes
+                </p>
+                <p className="mt-2 text-sm leading-relaxed text-black/70 dark:text-white/70">
+                  Change matters only when you can explain what it does to people, markets, and behavior.
+                </p>
+              </div>
+            </aside>
+
+            {/* CENTER — ONLY SCROLLING COLUMN */}
+            <main
+              id="tech-scroller"
+              className="col-span-12 md:col-span-9 lg:col-span-7  min-w-0 px-0 md:px-4 lg:px-6 scrollbar-thin scrollbar-thumb-zinc-300 dark:scrollbar-thumb-zinc-700 scrollbar-track-transparent"
+            >
+              <div className="py-6 md:py-8 pb-24 min-w-0">
+                {/* Mobile sticky nav */}
+                <div className="sticky top-0 z-30 -mx-4 mb-6 border-b border-zinc-200 bg-white/90 px-4 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-950/90 md:hidden">
+                  <div className="flex items-center h-10 text-sm">
+                    <Link
+                      href="/"
+                      className="flex items-center gap-1.5 text-zinc-600 hover:text-black font-medium transition-colors dark:text-zinc-400 dark:hover:text-white"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                      Home
+                    </Link>
+                    <span className="mx-2.5 text-zinc-400 dark:text-zinc-600">/</span>
+                    <span className="font-semibold text-black dark:text-white">Tech</span>
+                  </div>
+                </div>
+
+                {/* Desktop breadcrumb */}
+                <div className="hidden md:block min-w-0 break-words">
+                  <Breadcrumb category="Tech" title="" />
+                </div>
+
+                <div className="mt-6 lg:hidden">
+                  <MobileAllPosts categoryId={4} />
+                </div>
+
+                <div className="hidden lg:block">
+                  <HeadlineLayout
+                    title="Tech"
+                    description="Signals, shifts, and real implications — tech explained with human meaning."
+                    categoryId={4}
+                  />
+                </div>
+
+                <div className="flex items-end justify-between gap-4 min-w-0 mt-6 md:mt-0">
+                  <div className="min-w-0">
+                    <h1 className="text-[34px] leading-[1.12] font-black tracking-tight md:text-[44px] break-words">
+                      Tech
+                    </h1>
+                    <p className="mt-3 text-base md:text-lg text-black/70 dark:text-white/70 break-words">
+                      Not just updates. Meaning. Pattern. Perspective.
+                    </p>
+                  </div>
+
+                  <Link
+                    href="/"
+                    className="hidden sm:inline-flex shrink-0 rounded-full border border-black/10 bg-white px-5 py-2 text-sm font-bold text-black hover:bg-zinc-50 transition dark:border-white/10 dark:bg-zinc-900 dark:text-white dark:hover:bg-zinc-800"
+                  >
+                    Home →
+                  </Link>
+                </div>
+
+                {/* Featured */}
+                {featured && (
+                  <div className="mt-8 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
+                    <Link href={featured.href} className="block group">
+                      <div className="relative aspect-[16/9] overflow-hidden">
+                        <Image
+                          src={featured.image}
+                          alt={featured.alt}
+                          fill
+                          priority
+                          sizes="(max-width: 1024px) 100vw, 700px"
+                          className="object-cover transition-transform duration-700 group-hover:scale-105"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
+                        <div className="absolute bottom-0 left-0 right-0 p-5 sm:p-6 text-white min-w-0">
+                          <div className="text-xs font-black uppercase tracking-widest opacity-90">
+                            Featured
+                          </div>
+                          <h2 className="mt-2 text-2xl md:text-3xl font-black leading-tight group-hover:text-[#968e68] transition-colors break-words">
+                            {featured.title}
+                          </h2>
+                          {featured.excerpt && (
+                            <p className="mt-3 text-sm md:text-base text-white/90 line-clamp-3 break-words">
+                              {featured.excerpt}
+                            </p>
+                          )}
+                          <div className="mt-4 text-sm font-bold text-white/90">
+                            {featured.dateLabel}
+                          </div>
+                        </div>
+                      </div>
+                    </Link>
+                  </div>
+                )}
+
+                {/* List */}
+                <div className="mt-10 space-y-6 min-w-0">
+                  {rest.map((p) => (
+                    <Link
+                      key={p.id}
+                      href={p.href}
+                      className="group block overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm hover:shadow-md transition dark:border-zinc-800 dark:bg-zinc-950"
+                    >
+                      <div className="grid gap-0 md:grid-cols-12 min-w-0">
+                        <div className="relative md:col-span-4 aspect-[4/3] overflow-hidden">
+                          <Image
+                            src={p.image}
+                            alt={p.alt}
+                            fill
+                            sizes="(max-width: 768px) 100vw, 280px"
+                            className="object-cover transition-transform duration-700 group-hover:scale-105"
+                          />
+                        </div>
+
+                        <div className="md:col-span-8 p-5 sm:p-6 min-w-0">
+                          <div className="text-xs font-bold uppercase tracking-widest text-black/60 dark:text-white/60">
+                            {p.dateLabel}
+                          </div>
+
+                          <h3 className="mt-2 text-xl md:text-2xl font-black leading-tight text-black dark:text-white group-hover:text-[#968e68] transition-colors break-words">
+                            {p.title}
+                          </h3>
+
+                          {p.excerpt && (
+                            <p className="mt-3 text-sm md:text-base text-zinc-700 dark:text-zinc-300 line-clamp-3 break-words">
+                              {p.excerpt}
+                            </p>
+                          )}
+
+                          <div className="mt-4 text-sm font-bold text-black/80 dark:text-white/80">
+                            Read →
+                          </div>
+                        </div>
+                      </div>
+                    </Link>
+                  ))}
+
+                  {!posts?.length && (
+                    <div className="mt-16 text-center text-zinc-500 dark:text-zinc-400">
+                      No Tech posts found yet.
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-16">
+                  <Footer />
+                </div>
+              </div>
+            </main>
+
+            {/* RIGHT RAIL */}
+            <aside className="hidden lg:flex lg:col-span-3 flex-col gap-5 py-8 overflow-hidden">
+              <div className="flex-none">
+                <NewsletterCard
+                  badgeText="Daddieshinor Letters"
+                  title="Stay Sharp on Tech"
+                  subtitle="Technology, innovation, and the systems shaping how we live, work, and connect."
+                  buttonText="Subscribe"
+                />
+              </div>
+
+              <div className="rounded-2xl border border-black/10 bg-white/80 p-5 shadow-sm backdrop-blur-sm dark:border-white/10 dark:bg-zinc-900/50">
+                <p className="text-xs font-black uppercase tracking-[0.20em] text-black/60 dark:text-white/60">
+                  Signal Check
+                </p>
+                <p className="mt-2 text-sm leading-relaxed text-black/70 dark:text-white/70">
+                  The important story is rarely the feature. It is what the feature changes downstream.
+                </p>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+========== src/components/headlines/HeadlineLayout.tsx ==========
+
+
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useGlobalLoader } from "@/components/global-loader";
+
+type HeadlinePost = {
+  title: string;
+  href: string;
+};
+
+type WordPressPost = {
+  id: number;
+  slug: string;
+  title?: {
+    rendered?: string;
+  };
+};
+
+type Props = {
+  title: string;
+  description?: string;
+  categoryId?: number;
+};
+
+const WP_BASE_URL = (
+  process.env.NEXT_PUBLIC_WP_URL ||
+  "https://api.daddieshinor.com"
+).replace(/\/+$/, "");
+
+const PER_PAGE = 15;
+const REQUEST_TIMEOUT = 10000;
+const MAX_RETRIES = 2;
+
+function cleanText(input: unknown): string {
+  if (typeof input !== "string") return "";
+
+  return input
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === "AbortError"
+  );
+}
+
+function delay(
+  milliseconds: number,
+  signal: AbortSignal
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+
+    const timeout = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, milliseconds);
+
+    function onAbort() {
+      clearTimeout(timeout);
+      reject(new DOMException("Aborted", "AbortError"));
+    }
+
+    signal.addEventListener("abort", onAbort, {
+      once: true,
+    });
+  });
+}
+
+async function fetchWithTimeout(
+  url: string,
+  signal: AbortSignal
+): Promise<Response> {
+  const controller = new AbortController();
+
+  const abort = () => controller.abort();
+
+  signal.addEventListener("abort", abort, {
+    once: true,
+  });
+
+  const timeout = setTimeout(() => {
+    controller.abort();
+  }, REQUEST_TIMEOUT);
+
+  try {
+    return await fetch(url, {
+      method: "GET",
+      signal: controller.signal,
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+      },
+    });
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+async function fetchWithRetry(
+  url: string,
+  signal: AbortSignal
+): Promise<Response> {
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    if (signal.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+
+    try {
+      const response = await fetchWithTimeout(url, signal);
+
+      const retryable =
+        response.status === 408 ||
+        response.status === 429 ||
+        response.status >= 500;
+
+      if (
+        retryable &&
+        attempt < MAX_RETRIES
+      ) {
+        const retryAfter = response.headers.get(
+          "Retry-After"
+        );
+
+        const retrySeconds = retryAfter
+          ? Number(retryAfter)
+          : NaN;
+
+        const waitTime = Number.isFinite(retrySeconds)
+          ? Math.min(retrySeconds * 1000, 5000)
+          : 500 * Math.pow(2, attempt);
+
+        await delay(waitTime, signal);
+        continue;
+      }
+
+      return response;
+    } catch (error) {
+      if (signal.aborted) {
+        throw error;
+      }
+
+      if (attempt === MAX_RETRIES) {
+        throw error;
+      }
+
+      await delay(
+        500 * Math.pow(2, attempt),
+        signal
+      );
+    }
+  }
+
+  throw new Error("Unable to fetch posts.");
+}
+
+export default function HeadlineLayout({
+  title,
+  description,
+  categoryId,
+}: Props) {
+  const [posts, setPosts] = useState<HeadlinePost[]>([]);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [hasMore, setHasMore] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
+
+  const { start, stop } = useGlobalLoader();
+
+  const loaderRef = useRef({ start, stop });
+  const requestRef = useRef(0);
+
+  useEffect(() => {
+    loaderRef.current = { start, stop };
+  }, [start, stop]);
+
+  const categoryKey = categoryId ?? "all";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const requestId = ++requestRef.current;
+
+    let active = true;
+    let loaderStarted = false;
+
+    async function loadPosts() {
+      setLoading(true);
+      setError(null);
+
+      if (page === 1) {
+        setPosts([]);
+        setHasMore(true);
+        loaderRef.current.start();
+        loaderStarted = true;
+      }
+
+      try {
+        const params = new URLSearchParams({
+          per_page: String(PER_PAGE),
+          page: String(page),
+          orderby: "date",
+          order: "desc",
+          status: "publish",
+          _fields: "id,slug,title",
+        });
+
+        if (
+          typeof categoryId === "number" &&
+          categoryId > 0
+        ) {
+          params.set(
+            "categories",
+            String(categoryId)
+          );
+        }
+
+        const url =
+          `${WP_BASE_URL}/wp-json/wp/v2/posts?` +
+          params.toString();
+
+        const response = await fetchWithRetry(
+          url,
+          controller.signal
+        );
+
+        if (!active || requestId !== requestRef.current) {
+          return;
+        }
+
+        // WordPress may return 400 for a page
+        // beyond the available pagination range.
+        if (response.status === 400 && page > 1) {
+          const body = await response.json().catch(
+            () => null
+          );
+
+          if (body?.code === "rest_post_invalid_page_number") {
+            setHasMore(false);
+            return;
+          }
+        }
+
+        if (!response.ok) {
+          throw new Error(
+            `WordPress API returned ${response.status}`
+          );
+        }
+
+        const data: unknown = await response.json();
+
+        if (!Array.isArray(data)) {
+          throw new Error(
+            "Unexpected WordPress response."
+          );
+        }
+
+        const validPosts = data.filter(
+          (post): post is WordPressPost =>
+            post !== null &&
+            typeof post === "object" &&
+            typeof post.slug === "string" &&
+            post.slug.length > 0
+        );
+
+        const newPosts: HeadlinePost[] =
+          validPosts.map((post) => ({
+            title:
+              cleanText(post.title?.rendered) ||
+              "Untitled",
+            href: `/essays/${encodeURIComponent(
+              post.slug
+            )}`,
+          }));
+
+        if (!active || requestId !== requestRef.current) {
+          return;
+        }
+
+        setPosts((previous) => {
+          const existing = page === 1
+            ? []
+            : previous;
+
+          const seen = new Set(
+            existing.map((post) => post.href)
+          );
+
+          const unique = newPosts.filter(
+            (post) => {
+              if (seen.has(post.href)) {
+                return false;
+              }
+
+              seen.add(post.href);
+              return true;
+            }
+          );
+
+          return [...existing, ...unique];
+        });
+
+        const totalPagesHeader =
+          response.headers.get("X-WP-TotalPages");
+
+        const totalPages = totalPagesHeader
+          ? Number(totalPagesHeader)
+          : NaN;
+
+        if (Number.isFinite(totalPages)) {
+          setHasMore(page < totalPages);
+        } else {
+          setHasMore(data.length === PER_PAGE);
+        }
+      } catch (err) {
+        if (!active || controller.signal.aborted) {
+          return;
+        }
+
+        console.error(
+          "[Daddieshinor] Failed to load headlines:",
+          err
+        );
+
+        setError(
+          isAbortError(err)
+            ? "The request timed out. Please try again."
+            : "Unable to load essays right now. Please try again."
+        );
+      } finally {
+        if (loaderStarted) {
+          loaderRef.current.stop();
+        }
+
+        if (active && requestId === requestRef.current) {
+          setLoading(false);
+        }
+      }
+    }
+
+    loadPosts();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [page, categoryKey, retryKey]);
+
+  function handleRetry() {
+    setRetryKey((current) => current + 1);
+  }
+
+  return (
+    <section className="mx-auto max-w-[1440px] px-5 py-16 md:py-24">
+      <div className="mb-12 text-center">
+        <h1 className="text-4xl md:text-5xl lg:text-6xl font-black tracking-tight text-black dark:text-white">
+          {title}
+        </h1>
+
+        {description && (
+          <p className="mt-4 max-w-3xl mx-auto text-lg md:text-xl text-zinc-600 dark:text-zinc-400 leading-relaxed">
+            {description}
+          </p>
+        )}
+
+        <div className="mt-6 h-1.5 w-32 mx-auto bg-black dark:bg-white rounded-full" />
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="mb-10 rounded-xl border border-red-200/50 bg-red-50/60 p-6 text-center text-red-700 dark:border-red-800/40 dark:bg-red-950/30 dark:text-red-300 max-w-3xl mx-auto"
+        >
+          <p>{error}</p>
+
+          <button
+            type="button"
+            onClick={handleRetry}
+            disabled={loading}
+            className="mt-4 rounded-full border border-current px-6 py-2 text-sm font-semibold transition-opacity hover:opacity-70 disabled:opacity-50"
+          >
+            Try Again
+          </button>
+        </div>
+      )}
+
+      <div className="space-y-5 max-w-3xl mx-auto">
+        {posts.length === 0 ? (
+          loading ? (
+            Array.from({ length: 8 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-20 rounded-xl bg-zinc-100 animate-pulse dark:bg-zinc-800"
+              />
+            ))
+          ) : error ? null : (
+            <div className="py-20 text-center text-xl text-zinc-500 dark:text-zinc-400">
+              No essays found yet.
+            </div>
+          )
+        ) : (
+          posts.map((post) => (
+            <Link
+              key={post.href}
+              href={post.href}
+              className="group block px-8 py-8 rounded-2xl border border-zinc-200/70 dark:border-zinc-800/70 hover:bg-[#968e6814] hover:text-[#968e68] transition-all duration-300 text-center dark:hover:bg-[rgba(150,142,104,0.12)] dark:hover:text-[#a8a07a] shadow-sm hover:shadow-lg"
+            >
+              <h3 className="text-xl sm:text-2xl md:text-3xl font-semibold leading-tight text-black dark:text-white group-hover:text-[#968e68] dark:group-hover:text-[#a8a07a] transition-colors">
+                {post.title}
+              </h3>
+            </Link>
+          ))
+        )}
+      </div>
+
+      {hasMore && posts.length > 0 && !error && (
+        <div className="mt-16 flex justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              if (!loading) {
+                setPage((current) => current + 1);
+              }
+            }}
+            disabled={loading}
+            className="rounded-full border border-zinc-300 bg-white px-12 py-5 text-lg font-semibold text-black hover:bg-[#968e6814] hover:border-[#968e68] hover:text-[#968e68] active:scale-95 transition-all duration-200 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white dark:hover:bg-[rgba(150,142,104,0.12)] dark:hover:border-[#968e68] dark:hover:text-[#a8a07a] disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {loading
+              ? "Loading more..."
+              : "Load More Essays"}
+          </button>
+        </div>
+      )}
+
+      {posts.length > 0 && (
+        <p className="mt-10 text-center text-base text-zinc-500 dark:text-zinc-400">
+          {posts.length} essays loaded
+        </p>
+      )}
+    </section>
+  );
+}
+
+
+========== src/components/headlines/MobileAllPosts.tsx ==========
+
+"use client";
+
+import Link from "next/link";
+import React, { useEffect, useRef, useState } from "react";
+import { useGlobalLoader } from "@/components/global-loader";
+
+type HeadlinePost = {
+  title: string;
+  href: string;
+};
+
+type Props = {
+  categoryId?: number;
+};
+
+const PER_PAGE = 15;
+
+function decodeHtmlEntities(input: string): string {
+  if (!input) return "";
+  if (typeof document === "undefined") return input;
+
+  const el = document.createElement("textarea");
+  el.innerHTML = input;
+  return el.value;
+}
+
+function cleanWpText(input: unknown): string {
+  if (typeof input !== "string") return "";
+
+  let text = input
+    .replace(/<\/(p|div|h\d|li|blockquote|section|article)>/gi, " ")
+    .replace(/<(br|br\/)\s*\/?>/gi, " ")
+    .replace(/<\/?p[^>]*>/gi, " ")
+    .replace(/<[^>]*>/g, " ");
+
+  text = decodeHtmlEntities(text);
+  text = text.replace(/\[[^\]]*\]/g, " ");
+  text = text.replace(/([.!?])([A-Za-z])/g, "$1 $2");
+
+  return text.replace(/\s+/g, " ").trim();
+}
+
+export default function MobileAllPosts({ categoryId }: Props) {
+  const [posts, setPosts] = useState<HeadlinePost[]>([]);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const { start, stop } = useGlobalLoader();
+  const loaderStartedRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasMore) return;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+
+    async function fetchPosts() {
+      try {
+        setLoading(true);
+        setError(null);
+
+        if (page === 1 && !loaderStartedRef.current) {
+          start();
+          loaderStartedRef.current = true;
+        }
+
+        let wpPath = `/wp-json/wp/v2/posts?per_page=${PER_PAGE}&page=${page}&orderby=date&order=desc&status=publish&_fields=id,slug,title`;
+
+        if (categoryId && categoryId > 0) {
+          wpPath += `&categories=${categoryId}`;
+        }
+
+        const res = await fetch(
+          `/api/wp-proxy?path=${encodeURIComponent(wpPath)}`,
+          {
+            method: "GET",
+            signal: controller.signal,
+            next: { revalidate: 60 },
+          }
+        );
+
+        if (!res.ok) {
+          if (res.status === 400 || res.status === 404) {
+            setHasMore(false);
+            return;
+          }
+
+          throw new Error(`Proxy error: ${res.status}`);
+        }
+
+        const data = await res.json();
+
+        if (!Array.isArray(data) || data.length === 0) {
+          setHasMore(false);
+          return;
+        }
+
+        const newPosts: HeadlinePost[] = data.map((post: any) => ({
+          title: cleanWpText(post?.title?.rendered) || "Untitled",
+          href: `/essays/${post.slug}`,
+        }));
+
+        setPosts((prev) => {
+          const seen = new Set(prev.map((p) => p.href));
+          const unique = newPosts.filter((p) => !seen.has(p.href));
+          return [...prev, ...unique];
+        });
+
+        if (newPosts.length < PER_PAGE) {
+          setHasMore(false);
+        }
+      } catch (err: any) {
+        if (err?.name === "AbortError") {
+          setError("Loading took too long. Please refresh.");
+        } else {
+          setError("Failed to load essays. Please try again later.");
+        }
+      } finally {
+        clearTimeout(timeout);
+        setLoading(false);
+
+        if (page === 1 && loaderStartedRef.current) {
+          stop();
+          loaderStartedRef.current = false;
+        }
+      }
+    }
+
+    fetchPosts();
+
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [page, categoryId, hasMore]);
+
+  return (
+    <section className="lg:hidden mx-auto max-w-[1400px] px-5 py-12 md:py-16">
+      {error && (
+        <div className="mb-8 rounded-xl border border-red-200/50 bg-red-50/60 p-5 text-center text-red-700 dark:border-red-800/40 dark:bg-red-950/30 dark:text-red-300">
+          {error}
+        </div>
+      )}
+
+      <div className="space-y-4 max-w-3xl mx-auto">
+        {posts.length === 0 ? (
+          loading ? (
+            Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-16 rounded-lg bg-zinc-100 animate-pulse dark:bg-zinc-800"
+              />
+            ))
+          ) : (
+            <div className="py-20 text-center text-zinc-500 dark:text-zinc-400">
+              No essays found yet.
+            </div>
+          )
+        ) : (
+          posts.map((post) => (
+            <Link
+              key={post.href}
+              href={post.href}
+              className="group block px-6 py-6 rounded-xl border border-zinc-200/60 dark:border-zinc-800/60 hover:bg-[#968e6814] hover:text-[#968e68] transition-all duration-200 text-center dark:hover:bg-[rgba(150,142,104,0.12)] dark:hover:text-[#a8a07a] shadow-sm hover:shadow-md"
+            >
+              <h3 className="text-lg sm:text-xl font-semibold leading-tight text-black dark:text-white group-hover:text-[#968e68] dark:group-hover:text-[#a8a07a] transition-colors">
+                {post.title}
+              </h3>
+            </Link>
+          ))
+        )}
+      </div>
+
+      {hasMore && posts.length > 0 && (
+        <div className="mt-12 flex justify-center">
+          <button
+            onClick={() => setPage((p) => p + 1)}
+            disabled={loading}
+            className="rounded-full border border-zinc-300 bg-white px-10 py-4 text-base font-semibold text-black hover:bg-[#968e6814] hover:border-[#968e68] hover:text-[#968e68] active:scale-95 transition-all duration-200 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white dark:hover:bg-[rgba(150,142,104,0.12)] dark:hover:border-[#968e68] dark:hover:text-[#a8a07a] disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {loading ? "Loading more..." : "Load More"}
+          </button>
+        </div>
+      )}
+
+      {posts.length > 0 && (
+        <p className="mt-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
+          {posts.length} essays loaded
+        </p>
+      )}
+    </section>
+  );
+}
+
+========== src/components/headline-layout.tsx ==========
+
+"use client";
+import { fetchPostsReliably } from "@/lib/reliablePosts";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useGlobalLoader } from "@/components/global-loader";
+
+type HeadlinePost = {
+  title: string;
+  href: string;
+};
+
+type Props = {
+  title: string;
+  description?: string;
+  categoryId?: number;
+};
+
+const PER_PAGE = 15;
+
+function decodeHtmlEntities(input: string): string {
+  if (typeof window === "undefined") return input;
+
+  const textarea = document.createElement("textarea");
+  textarea.innerHTML = input;
+  return textarea.value;
+}
+
+function cleanText(input: unknown): string {
+  if (typeof input !== "string") return "";
+
+  const withoutTags = input
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return decodeHtmlEntities(withoutTags);
+}
+
+export default function HeadlineLayout({
+  title,
+  description,
+  categoryId,
+}: Props) {
+  const [posts, setPosts] = useState<HeadlinePost[]>([]);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const { start, stop } = useGlobalLoader();
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    async function load() {
+      setLoading(true);
+      setError(null);
+      if (page === 1) start();
+      try {
+        let path = `/wp-json/wp/v2/posts?_fields=id,slug,title&per_page=${PER_PAGE}&page=${page}&status=publish&orderby=date&order=desc`;
+        if (categoryId && categoryId > 0) path += `&categories=${categoryId}`;
+        const data = await fetchPostsReliably(path, controller.signal);
+        if (!active) return;
+        if (!Array.isArray(data)) throw new Error("Unexpected articles response");
+        const items: HeadlinePost[] = data.filter((post: any) => typeof post?.slug === "string").map((post: any) => ({
+          title: cleanText(post?.title?.rendered) || "Untitled",
+          href: `/essays/${encodeURIComponent(post.slug)}`,
+        }));
+        setPosts(prev => {
+          const existing = page === 1 ? [] : prev;
+          const seen = new Set(existing.map(item => item.href));
+          return [...existing, ...items.filter(item => !seen.has(item.href) && !!seen.add(item.href))];
+        });
+        setHasMore(items.length === PER_PAGE);
+      } catch (err) {
+        if (!active || controller.signal.aborted) return;
+        setError("Stories are taking longer than expected. Please try again.");
+      } finally {
+        if (active) { setLoading(false); if (page === 1) stop(); }
+      }
+    }
+    void load();
+    return () => { active = false; controller.abort(); if (page === 1) stop(); };
+  }, [page, categoryId, retry]);
+
+  return (
+    <section className="ds-headline-index mx-auto max-w-[1440px] border-t border-black/20 py-8 dark:border-white/20 md:py-12">
+      <div className="mb-12 text-center">
+        <h1 className="text-4xl md:text-5xl lg:text-6xl font-black tracking-tight text-black dark:text-white">
+          {title}
+        </h1>
+
+        {description && (
+          <p className="mt-4 max-w-3xl mx-auto text-lg md:text-xl text-zinc-600 dark:text-zinc-400 leading-relaxed">
+            {description}
+          </p>
+        )}
+
+        <div className="mt-6 h-1.5 w-32 mx-auto bg-black dark:bg-white rounded-full" />
+      </div>
+
+      {error && (
+        <div className="mb-10 rounded-xl border border-red-200/50 bg-red-50/60 p-6 text-center text-red-700 dark:border-red-800/40 dark:bg-red-950/30 dark:text-red-300 max-w-3xl mx-auto">
+          <p>{error}</p>
+          <button type="button" onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-full bg-[#827c5b] px-6 py-3 font-semibold text-white shadow-lg transition hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2">↻ Retry stories</button>
+        </div>
+      )}
+
+      <div className="space-y-5 max-w-3xl mx-auto">
+        {posts.length === 0 ? (
+          loading ? (
+            Array.from({ length: 8 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-20 rounded-xl bg-zinc-100 animate-pulse dark:bg-zinc-800"
+              />
+            ))
+          ) : error ? null : (
+            <div className="py-20 text-center text-xl text-zinc-500 dark:text-zinc-400">
+              No essays found yet.
+            </div>
+          )
+        ) : (
+          posts.map((post) => (
+            <Link
+              key={post.href}
+              href={post.href}
+              className="group block px-8 py-8 rounded-2xl border border-zinc-200/70 dark:border-zinc-800/70 hover:bg-[#968e6814] hover:text-[#968e68] transition-all duration-300 text-center dark:hover:bg-[rgba(150,142,104,0.12)] dark:hover:text-[#a8a07a] shadow-sm hover:shadow-lg"
+            >
+              <h3 className="text-xl sm:text-2xl md:text-3xl font-semibold leading-tight text-black dark:text-white group-hover:text-[#968e68] dark:group-hover:text-[#a8a07a] transition-colors">
+                {post.title}
+              </h3>
+            </Link>
+          ))
+        )}
+      </div>
+
+      {hasMore && posts.length > 0 && (
+        <div className="mt-16 flex justify-center">
+          <button
+            onClick={() => setPage((p) => p + 1)}
+            disabled={loading}
+            className="rounded-full border border-zinc-300 bg-white px-12 py-5 text-lg font-semibold text-black hover:bg-[#968e6814] hover:border-[#968e68] hover:text-[#968e68] active:scale-95 transition-all duration-200 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white dark:hover:bg-[rgba(150,142,104,0.12)] dark:hover:border-[#968e68] dark:hover:text-[#a8a07a] disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {loading ? "Loading more..." : "Load More Essays"}
+          </button>
+        </div>
+      )}
+
+      {posts.length > 0 && (
+        <p className="mt-10 text-center text-base text-zinc-500 dark:text-zinc-400">
+          {posts.length} essays loaded
+        </p>
+      )}
+    </section>
+  );
+}
+
+========== src/components/mobile-headline.tsx ==========
+
+"use client";
+import { fetchPostsReliably } from "@/lib/reliablePosts";
+
+import Link from "next/link";
+import React, { useEffect, useRef, useState } from "react";
+const { useGlobalLoader } = require("@/components/global-loader"); // Use require if import fails
+
+type HeadlinePost = {
+  title: string;
+  href: string;
+};
+
+const ACCENT = "#968e68";
+const ACCENT_HOVER = "#a8a07a";
+const ACCENT_BG = "rgba(150, 142, 104, 0.08)";
+
+function decodeHtmlEntities(input: string): string {
+  if (!input) return "";
+  if (typeof document === "undefined") return input;
+
+  const el = document.createElement("textarea");
+  el.innerHTML = input;
+  return el.value;
+}
+
+function cleanWpText(input: unknown): string {
+  if (typeof input !== "string") return "";
+
+  let text = input
+    .replace(/<\/(p|div|h\d|li|blockquote|section|article)>/gi, " ")
+    .replace(/<(br|br\/)\s*\/?>/gi, " ")
+    .replace(/<\/?p[^>]*>/gi, " ")
+    .replace(/<[^>]*>/g, " ");
+
+  text = decodeHtmlEntities(text);
+  text = text.replace(/\[[^\]]*\]/g, " ");
+  text = text.replace(/([.!?])([A-Za-z])/g, "$1 $2");
+
+  return text.replace(/\s+/g, " ").trim();
+}
+
+export default function MobileAllPosts() {
+  const [posts, setPosts] = useState<HeadlinePost[]>([]);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const [retry, setRetry] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  const PER_PAGE = 15;
+
+  const { start, stop } = useGlobalLoader();
+
+  const firstLoadRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasMore) return;
+
+    if (page === 1 && firstLoadRef.current) return;
+    firstLoadRef.current = true;
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    async function fetchPosts() {
+      try {
+        setLoading(true);
+        setError(null);
+
+        if (page === 1) start();
+
+        // Construct the WP REST path
+        const wpPath = `/wp-json/wp/v2/posts?per_page=${PER_PAGE}&page=${page}&orderby=date&order=desc&status=publish`;
+
+        // Fetch through proxy to avoid CORS
+        const data = await fetchPostsReliably(wpPath, controller.signal);
+        if (!Array.isArray(data)) throw new Error("Invalid articles response");
+        if (data.length === 0) { if (!cancelled) setHasMore(false); return; }
+
+        const newPosts: HeadlinePost[] = data.map((post: any) => ({
+          title: cleanWpText(post?.title?.rendered) || "Untitled",
+          href: `/essays/${post.slug}`,
+        }));
+
+        if (!cancelled) {
+          setPosts((prev) => {
+            const seen = new Set(prev.map((p) => p.href));
+            const unique = newPosts.filter((p) => !seen.has(p.href));
+            return [...prev, ...unique];
+          });
+
+          if (newPosts.length < PER_PAGE) {
+            setHasMore(false);
+          }
+        }
+      } catch (err: any) {
+        console.error("[MobileAllPosts] Fetch failed:", err);
+        if (!cancelled) {
+          setError("Failed to load essays. Please try again later.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+          if (page === 1) stop();
+        }
+      }
+    }
+
+    fetchPosts();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [page, retry]);
+
+  return (
+    <section className="lg:hidden mx-auto max-w-[1400px] px-5 py-12 md:py-16">
+      {/* Error */}
+      {error && (
+        <div className="mb-8 rounded-xl border border-red-200/50 bg-red-50/60 p-5 text-center text-red-700 dark:border-red-800/40 dark:bg-red-950/30 dark:text-red-300">
+          {error}
+          <button type="button" onClick={() => { firstLoadRef.current = false; setPage(1); setRetry(v => v + 1); }} className="mt-3 block mx-auto rounded-full bg-[#827c5b] px-5 py-2 font-semibold text-white">↻ Retry stories</button>
+        </div>
+      )}
+
+      {/* Posts List – centered, no numbers, middle-aligned */}
+      <div className="space-y-4 max-w-3xl mx-auto">
+        {posts.length === 0 ? (
+          loading ? (
+            Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-16 rounded-lg bg-zinc-100 animate-pulse dark:bg-zinc-800"
+              />
+            ))
+          ) : error ? null : (
+            <div className="py-20 text-center text-zinc-500 dark:text-zinc-400">
+              No essays found yet.
+            </div>
+          )
+        ) : (
+          posts.map((post) => (
+            <Link
+              key={post.href}
+              href={post.href}
+              className={`
+                group block px-6 py-6 rounded-xl
+                border border-zinc-200/60
+                dark:border-zinc-800/60
+                hover:bg-[${ACCENT_BG}] hover:text-[${ACCENT}]
+                transition-all duration-200 text-center
+                dark:hover:bg-[rgba(150,142,104,0.12)] dark:hover:text-[${ACCENT_HOVER}]
+                shadow-sm hover:shadow-md
+              `}
+            >
+              <h3
+                className={`
+                  text-lg sm:text-xl font-semibold leading-tight
+                  text-black dark:text-white
+                  group-hover:text-[${ACCENT}] dark:group-hover:text-[${ACCENT_HOVER}]
+                  transition-colors
+                `}
+              >
+                {post.title}
+              </h3>
+            </Link>
+          ))
+        )}
+      </div>
+
+      {/* Load More – centered */}
+      {hasMore && posts.length > 0 && (
+        <div className="mt-12 flex justify-center">
+          <button
+            onClick={() => setPage((p) => p + 1)}
+            disabled={loading}
+            className={`
+              rounded-full border border-zinc-300 bg-white
+              px-10 py-4 text-base font-semibold text-black
+              hover:bg-[${ACCENT_BG}] hover:border-[${ACCENT}] hover:text-[${ACCENT}]
+              active:scale-95 transition-all duration-200
+              dark:border-zinc-700 dark:bg-zinc-900 dark:text-white
+              dark:hover:bg-[rgba(150,142,104,0.12)] dark:hover:border-[${ACCENT}] dark:hover:text-[${ACCENT_HOVER}]
+              disabled:opacity-50 disabled:cursor-not-allowed
+            `}
+          >
+            {loading ? "Loading more..." : "Load More"}
+          </button>
+        </div>
+      )}
+
+      {posts.length > 0 && (
+        <p className="mt-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
+          {posts.length} essays loaded
+        </p>
+      )}
+    </section>
+  );
+}
+
+========== src/components/hero.tsx ==========
+
+"use client";
+import { fetchPostsReliably } from "@/lib/reliablePosts";
+
+import Image from "next/image";
+import Link from "next/link";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+
+import { useGlobalLoader } from "@/components/global-loader";
+import ThoughtItem from "@/components/thoughtItem";
+import styles from "./hero.module.css";
+
+const FALLBACK_IMAGE = "/fallback-image.jpg";
+
+type Slide = {
+  tag: string;
+  title: string;
+  excerpt: string;
+  href: string;
+  image: string;
+  alt: string;
+  featured?: boolean;
+};
+
+type Thought = {
+  tag: string;
+  title: string;
+  image: string;
+  href: string;
+};
+
+type WordPressPost = {
+  id: number;
+  slug: string;
+  title?: {
+    rendered?: string;
+  };
+  excerpt?: {
+    rendered?: string;
+  };
+  _embedded?: {
+    "wp:featuredmedia"?: {
+      source_url?: string;
+      media_details?: {
+        sizes?: Record<
+          string,
+          {
+            source_url?: string;
+          }
+        >;
+      };
+    }[];
+    "wp:term"?: {
+      taxonomy?: string;
+      name?: string;
+    }[][];
+  };
+};
+
+const fallbackSlides: Slide[] = [
+  {
+    tag: "Tech",
+    title: "Why AI will reward thinkers, not hustlers",
+    excerpt:
+      "The era of loud hustle is fading. The winners will be the ones who can think clearly, synthesize fast, and ship with depth.",
+    href: "/essays/why-ai-will-reward-thinkers-not-hustlers",
+    image: FALLBACK_IMAGE,
+    alt: "Abstract AI visual representing deep thinking",
+    featured: true,
+  },
+];
+
+const fallbackThoughts: Thought[] = [
+  {
+    tag: "Tech",
+    title:
+      "Why most African tech products don’t fail because of technology",
+    image: FALLBACK_IMAGE,
+    href: "/essays/why-most-african-tech-products-dont-fail-because-of-technology",
+  },
+];
+
+/* Shared tokens: same palette as EditorialIntro */
+const ACCENT_TEXT =
+  "text-[#6b6547] dark:text-[#c3bb61]";
+const FOCUS =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#827c5b]";
+
+function isPost(value: unknown): value is WordPressPost {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value)
+  ) {
+    return false;
+  }
+
+  const post = value as Record<string, unknown>;
+
+  return (
+    typeof post.id === "number" &&
+    typeof post.slug === "string" &&
+    post.slug.length > 0
+  );
+}
+
+function cleanWpText(input: unknown): string {
+  if (typeof input !== "string") return "";
+
+  const document = new DOMParser().parseFromString(
+    input,
+    "text/html",
+  );
+
+  document
+    .querySelectorAll("script, style, noscript")
+    .forEach((element) => element.remove());
+
+  document
+    .querySelectorAll(
+      "p, div, br, li, blockquote, section, article, h1, h2, h3, h4, h5, h6",
+    )
+    .forEach((element) => {
+      element.appendChild(document.createTextNode(" "));
+    });
+
+  return (document.body.textContent ?? "")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function truncateText(text: string, maxChars: number) {
+  if (text.length <= maxChars) return text;
+
+  const sliced = text.slice(0, maxChars);
+  const lastSpace = sliced.lastIndexOf(" ");
+
+  return `${
+    lastSpace > maxChars / 2
+      ? sliced.slice(0, lastSpace)
+      : sliced
+  }…`;
+}
+
+function getWpCategoryName(post: WordPressPost) {
+  const categories = (
+    post._embedded?.["wp:term"] ?? []
+  ).flat();
+
+  const category = categories.find(
+    (term) => term.taxonomy === "category",
+  );
+
+  return (
+    cleanWpText(category?.name ?? categories[0]?.name) ||
+    "Uncategorized"
+  );
+}
+
+function getFeaturedImage(
+  post: WordPressPost,
+  size: "large" | "medium" | "thumbnail" = "large",
+) {
+  const media = post._embedded?.["wp:featuredmedia"]?.[0];
+
+  return (
+    media?.media_details?.sizes?.[size]?.source_url ||
+    media?.media_details?.sizes?.large?.source_url ||
+    media?.media_details?.sizes?.medium?.source_url ||
+    media?.source_url ||
+    FALLBACK_IMAGE
+  );
+}
+
+function ArrowIcon({
+  left = false,
+}: {
+  left?: boolean;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="h-[18px] w-[18px]"
+    >
+      <path
+        d={
+          left
+            ? "M19 12H5m7 7-7-7 7-7"
+            : "M5 12h14m-7-7 7 7-7 7"
+        }
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/* Matches the loaded layout so nothing jumps when content arrives */
+function HeroSkeleton() {
+  const block =
+    "animate-pulse rounded-xl bg-black/[0.07] motion-reduce:animate-none dark:bg-white/[0.07]";
+
+  return (
+    <div
+      role="status"
+      aria-label="Loading latest stories"
+      className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12 lg:gap-6 xl:gap-9"
+    >
+      <div className="space-y-6 lg:col-span-6">
+        <div className={`${block} h-10 w-48 rounded-full`} />
+        <div className={`${block} h-28`} />
+        <div className={`${block} h-16`} />
+        <div className={`${block} aspect-[16/10] rounded-[26px]`} />
+      </div>
+
+      <div className="space-y-6 lg:col-span-4">
+        <div className={`${block} h-14 w-48`} />
+
+        {Array.from({ length: 4 }, (_, index) => (
+          <div key={index} className="flex gap-4">
+            <div className={`${block} h-20 w-20 shrink-0`} />
+
+            <div className="flex-1 space-y-3 py-2">
+              <div className={`${block} h-3 w-16`} />
+              <div className={`${block} h-4`} />
+              <div className={`${block} h-4 w-3/4`} />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 lg:col-span-2 lg:flex lg:flex-col">
+        <div
+          className={`${block} aspect-[4/3] rounded-[20px] lg:aspect-[4/5]`}
+        />
+        <div
+          className={`${block} aspect-[4/3] rounded-[20px] lg:aspect-[4/5]`}
+        />
+      </div>
+
+      <span className="sr-only">Loading latest stories…</span>
+    </div>
+  );
+}
+
+/* Compact on mobile and tablet, tall portrait on desktop */
+function EditorialImage({
+  src,
+  alt,
+}: {
+  src: string;
+  alt: string;
+}) {
+  return (
+    <div className="group min-w-0 overflow-hidden rounded-[18px] border border-black/10 bg-white/50 shadow-[0_8px_24px_rgba(0,0,0,0.06)] dark:border-white/10 dark:bg-white/5 lg:rounded-[24px]">
+      <div className="relative aspect-[4/3] overflow-hidden sm:aspect-[3/2] lg:aspect-[4/5]">
+        <Image
+          src={src}
+          alt={alt}
+          fill
+          sizes="(max-width: 1023px) 45vw, 220px"
+          className="object-cover transition-transform duration-700 group-hover:scale-[1.03] motion-reduce:transition-none"
+        />
+      </div>
+    </div>
+  );
+}
+
+/* "Thoughtful brand visibility." split into words so each can
+   take its turn in the highlight cadence. */
+function CadenceHeadline({ text }: { text: string }) {
+  const words = text.split(" ");
+
+  return (
+    <>
+      <span className="sr-only">{text}</span>
+
+      <span aria-hidden="true">
+        {words.map((word, position) => (
+          <span key={`${word}-${position}`}>
+            <span
+              className={styles.word}
+              style={{ "--w": position } as CSSProperties}
+            >
+              {word}
+            </span>
+            {position < words.length - 1 ? " " : null}
+          </span>
+        ))}
+      </span>
+    </>
+  );
+}
+
+export default function Hero() {
+  const loader = useGlobalLoader();
+  const loaderRef = useRef(loader);
+
+  const [slides, setSlides] = useState<Slide[]>([]);
+  const [thoughts, setThoughts] = useState<Thought[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  const [index, setIndex] = useState(0);
+  const [playing, setPlaying] = useState(true);
+
+  const hoveringRef = useRef(false);
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    loaderRef.current = loader;
+  }, [loader]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    let cancelled = false;
+    let released = false;
+
+    const { start, stop } = loaderRef.current;
+
+    function releaseLoader() {
+      if (released) return;
+      released = true;
+      stop();
+    }
+
+
+    start();
+    setLoading(true);
+    setError("");
+
+    async function fetchPosts() {
+      try {
+        const path =
+          "/wp-json/wp/v2/posts?per_page=10&orderby=date&order=desc&_embed=1";
+
+        const data: unknown = await fetchPostsReliably(path, controller.signal);
+
+        if (!Array.isArray(data)) {
+          throw new Error("Invalid WordPress response.");
+        }
+
+        const posts = data.filter(isPost);
+
+        if (!posts.length) {
+          throw new Error("No posts returned.");
+        }
+
+        const mappedSlides: Slide[] = posts
+          .slice(0, 4)
+          .map((post, position) => {
+            const title =
+              cleanWpText(post.title?.rendered) || "Untitled";
+
+            return {
+              tag: getWpCategoryName(post),
+              title,
+              excerpt: truncateText(
+                cleanWpText(post.excerpt?.rendered),
+                180,
+              ),
+              href: `/essays/${encodeURIComponent(post.slug)}`,
+              image: getFeaturedImage(post, "large"),
+              alt: title,
+              featured: position === 0,
+            };
+          });
+
+        const recentPosts =
+          posts.length > 4
+            ? posts.slice(4, 10)
+            : posts.slice(1);
+
+        const mappedThoughts: Thought[] = recentPosts.map(
+          (post) => ({
+            tag: getWpCategoryName(post),
+            title:
+              cleanWpText(post.title?.rendered) || "Untitled",
+            image: getFeaturedImage(post, "medium"),
+            href: `/essays/${encodeURIComponent(post.slug)}`,
+          }),
+        );
+
+        if (cancelled) return;
+
+        setSlides(mappedSlides);
+        setThoughts(mappedThoughts);
+        setIndex(0);
+      } catch (requestError) {
+        if (cancelled || controller.signal.aborted) return;
+
+        console.error(
+          "[HERO]",
+          requestError instanceof Error
+            ? requestError.message
+            : "Unable to load stories.",
+        );
+
+        setError(
+          "Latest stories are temporarily unavailable. Showing selected reading.",
+        );
+
+        setSlides(fallbackSlides);
+        setThoughts(fallbackThoughts);
+        setIndex(0);
+      } finally {
+        releaseLoader();
+
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    void fetchPosts();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      releaseLoader();
+    };
+  }, [attempt]);
+
+  const ordered = useMemo(() => {
+    const featured =
+      slides.find((slide) => slide.featured) ?? slides[0];
+
+    if (!featured) return fallbackSlides;
+
+    return [
+      featured,
+      ...slides.filter((slide) => slide !== featured),
+    ];
+  }, [slides]);
+
+  useEffect(() => {
+    if (loading || !playing || ordered.length <= 1) return;
+
+    const timer = window.setInterval(() => {
+      const reducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+
+      if (
+        reducedMotion ||
+        document.hidden ||
+        hoveringRef.current ||
+        focusedRef.current
+      ) {
+        return;
+      }
+
+      setIndex((current) => (current + 1) % ordered.length);
+    }, 7000);
+
+    return () => window.clearInterval(timer);
+  }, [loading, playing, ordered.length]);
+
+  const active = ordered[index] ?? ordered[0];
+
+  function chooseSlide(position: number) {
+    setIndex(position);
+    setPlaying(false);
+  }
+
+  function moveSlide(direction: -1 | 1) {
+    setIndex(
+      (current) =>
+        (current + direction + ordered.length) %
+        ordered.length,
+    );
+
+    setPlaying(false);
+  }
+
+  const controlClass = `flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-black/15 bg-white/70 text-[#191b19] transition hover:border-[#827c5b] hover:bg-white disabled:cursor-not-allowed disabled:opacity-30 dark:border-white/15 dark:bg-[#101210]/60 dark:text-[#e7e9df] dark:hover:bg-[#1b1e1a] ${FOCUS}`;
+
+  return (
+    <section
+      id="journal"
+      aria-labelledby="featured-heading"
+      className="relative isolate scroll-mt-20 overflow-hidden bg-[#d9dcd6] text-[#191b19] dark:bg-[#101210] dark:text-[#e7e9df]"
+    >
+      <div className="mx-auto max-w-[1400px] px-5 py-10 sm:px-8 md:py-14 lg:px-12 lg:py-16">
+        {loading ? (
+          <HeroSkeleton />
+        ) : (
+          <>
+            {error && (
+              <div
+                role="status"
+                className="mb-7 flex flex-col justify-between gap-3 rounded-xl border border-[#827c5b]/30 bg-white/70 px-4 py-3 text-xs leading-6 text-black/65 dark:bg-[#101210]/70 dark:text-white/70 sm:flex-row sm:items-center"
+              >
+                <p>{error}</p>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAttempt((current) => current + 1)
+                  }
+                  className={`w-fit shrink-0 rounded-sm font-semibold underline underline-offset-4 ${ACCENT_TEXT} ${FOCUS}`}
+                >
+                  Try again
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12 lg:gap-6 xl:gap-9">
+              {/* LEFT: Featured story */}
+              <div
+                className="min-w-0 lg:col-span-6"
+                onMouseEnter={() => {
+                  hoveringRef.current = true;
+                }}
+                onMouseLeave={() => {
+                  hoveringRef.current = false;
+                }}
+                onFocusCapture={() => {
+                  focusedRef.current = true;
+                }}
+                onBlurCapture={(event) => {
+                  if (
+                    !event.currentTarget.contains(
+                      event.relatedTarget,
+                    )
+                  ) {
+                    focusedRef.current = false;
+                  }
+                }}
+              >
+                <div className="mb-6 flex min-h-11 flex-wrap items-center justify-between gap-3">
+                  <span className="inline-flex max-w-full flex-wrap items-center gap-2.5 rounded-full border border-black/10 bg-white/75 px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] dark:border-white/15 dark:bg-[#101210]/70">
+                    Featured story
+
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full bg-[#827c5b]"
+                    />
+
+                    <span className={ACCENT_TEXT}>
+                      {active.tag}
+                    </span>
+                  </span>
+
+                  {ordered.length > 1 && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => moveSlide(-1)}
+                        className={controlClass}
+                        aria-label="Previous featured story"
+                      >
+                        <ArrowIcon left />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => moveSlide(1)}
+                        className={controlClass}
+                        aria-label="Next featured story"
+                      >
+                        <ArrowIcon />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* key remounts on slide change so the text settles in */}
+                <div
+                  key={active.href}
+                  className={styles.settle}
+                  aria-live={playing ? "off" : "polite"}
+                >
+                  <Link
+                    href={active.href}
+                    className={`group block rounded-sm focus-visible:outline-offset-4 ${FOCUS}`}
+                  >
+                    <h2
+                      id="featured-heading"
+                      className="text-[2rem] font-black leading-[1.03] tracking-[-0.04em] transition-colors group-hover:text-[#827c5b] dark:group-hover:text-[#c3bb61] sm:text-[2.8rem] lg:text-[3rem] xl:text-[3.65rem]"
+                    >
+                      {active.title}
+                    </h2>
+
+                    {active.excerpt && (
+                      <p className="mt-5 max-w-[56ch] text-[15px] leading-7 text-black/70 dark:text-white/70 sm:text-base sm:leading-8">
+                        {active.excerpt}
+                      </p>
+                    )}
+                  </Link>
+                </div>
+
+                <div className="relative mt-7 overflow-hidden rounded-[22px] border border-black/10 bg-[#c9ccc5] shadow-[0_14px_40px_rgba(0,0,0,0.10)] dark:border-white/10 dark:bg-[#181b17] dark:shadow-[0_14px_40px_rgba(0,0,0,0.3)] sm:rounded-[26px]">
+                  <Link
+                    href={active.href}
+                    aria-label={`Read ${active.title}`}
+                    className="group relative block aspect-[16/10] overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-white"
+                  >
+                    <Image
+                      key={active.image}
+                      src={active.image}
+                      alt={active.alt}
+                      fill
+                      priority={index === 0}
+                      sizes="(max-width: 1023px) 100vw, (max-width: 1400px) 50vw, 660px"
+                      className={`object-cover transition-transform duration-700 group-hover:scale-[1.025] motion-reduce:transition-none ${styles.settle}`}
+                    />
+
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/5 to-transparent"
+                    />
+
+                    <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-3 p-5 pb-20 text-white sm:p-6 sm:pb-20">
+                      <span className="rounded-full border border-white/20 bg-black/25 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] backdrop-blur-sm">
+                        {active.tag}
+                      </span>
+
+                      <span className="inline-flex items-center gap-2 text-xs font-medium">
+                        Read full story
+                        <ArrowIcon />
+                      </span>
+                    </div>
+                  </Link>
+
+                  {/* Controls sit outside the story link */}
+                  {ordered.length > 1 && (
+                    <div className="absolute inset-x-4 bottom-4 flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-black/50 px-3 py-1.5 text-white backdrop-blur-md sm:inset-x-5 sm:bottom-5">
+                      <div
+                        role="group"
+                        aria-label="Choose featured story"
+                        className="flex items-center"
+                      >
+                        {ordered.map((slide, position) => (
+                          <button
+                            key={slide.href}
+                            type="button"
+                            onClick={() => chooseSlide(position)}
+                            aria-label={`Show ${slide.title}`}
+                            aria-pressed={position === index}
+                            className="flex h-9 min-w-9 items-center justify-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={`h-1.5 rounded-full transition-all motion-reduce:transition-none ${
+                                position === index
+                                  ? "w-6 bg-[#c3bb61]"
+                                  : "w-1.5 bg-white/50"
+                              }`}
+                            />
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPlaying((current) => !current)
+                        }
+                        aria-label={
+                          playing
+                            ? "Pause featured story rotation"
+                            : "Play featured story rotation"
+                        }
+                        className="min-h-9 shrink-0 rounded-lg px-2 text-[11px] font-medium text-white/85 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+                      >
+                        {playing ? "Pause" : "Play"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* CENTER: Recent Thoughts */}
+              <div className="min-w-0 lg:col-span-4">
+                <div className="mb-6 flex min-h-11 items-end justify-between gap-3">
+                  <div>
+                    <p
+                      className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${ACCENT_TEXT}`}
+                    >
+                      Fresh reading
+                    </p>
+
+                    <h2 className="mt-2 text-[27px] font-black leading-tight tracking-[-0.035em] xl:text-[30px]">
+                      Recent thoughts
+                    </h2>
+                  </div>
+
+                  <span
+                    aria-hidden="true"
+                    className="mb-2 h-[3px] w-9 shrink-0 rounded-full bg-[#827c5b]/70"
+                  />
+                </div>
+
+                <div className="rounded-[20px] border border-black/[0.08] bg-white/60 p-4 backdrop-blur-sm dark:border-white/10 dark:bg-[#101210]/60 sm:p-5 lg:rounded-[24px] lg:p-4 xl:p-5">
+                  <div
+                    role="region"
+                    aria-label="Recent thoughts"
+                    tabIndex={0}
+                    className={`max-h-[560px] overflow-y-auto overscroll-y-contain pr-2 outline-none [scrollbar-color:#827c5b80_transparent] [scrollbar-width:thin] lg:max-h-[640px] ${FOCUS}`}
+                  >
+                    {thoughts.length ? (
+                      <div className="divide-y divide-black/10 dark:divide-white/10">
+                        {thoughts.map((thought) => (
+                          <div
+                            key={thought.href}
+                            className="min-w-0 py-5 first:pt-1 last:pb-1"
+                          >
+                            <ThoughtItem
+                              tag={thought.tag}
+                              title={thought.title}
+                              image={thought.image}
+                              href={thought.href}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="py-5 text-sm leading-7 text-black/55 dark:text-white/55">
+                        More thoughts will appear here as they are
+                        published.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* RIGHT: partnership first on mobile, then a compact
+                  image pair. On desktop: image, card, image. */}
+              <aside
+                aria-label="Daddieshinor and partnerships"
+                className="grid min-w-0 grid-cols-2 gap-4 sm:gap-5 lg:col-span-2 lg:flex lg:flex-col"
+              >
+                <div
+                  className={`${styles.partner} relative order-first col-span-2 min-w-0 overflow-hidden rounded-[20px] border border-[#827c5b]/30 bg-white/75 p-5 shadow-[0_8px_26px_rgba(0,0,0,0.05)] backdrop-blur-sm dark:border-[#827c5b]/40 dark:bg-[#101210]/75 lg:order-none lg:col-span-1 lg:rounded-[24px] lg:p-4 xl:p-5`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={styles.sweep}
+                  />
+
+                  <p
+                    className={`flex items-center gap-2.5 text-[10px] font-semibold uppercase tracking-[0.16em] ${ACCENT_TEXT}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={styles.beacon}
+                    />
+                    Partnership
+                  </p>
+
+                  <h3 className="mt-4 text-lg font-semibold leading-[1.25] tracking-[-0.025em]">
+                    <CadenceHeadline text="Thoughtful brand visibility." />
+                  </h3>
+
+                  <p className="mt-3 text-xs leading-6 text-black/65 dark:text-white/65">
+                    Reach readers through considered placements
+                    and collaborations.
+                  </p>
+
+                  <Link
+                    href="/partnerships"
+                    className={`mt-5 inline-flex min-h-10 items-center gap-2 rounded-sm text-xs font-semibold leading-5 transition hover:text-black dark:hover:text-white ${ACCENT_TEXT} ${FOCUS} focus-visible:outline-offset-4`}
+                  >
+                    <span>Explore partnerships</span>
+                    <span className={styles.nudge}>
+                      <ArrowIcon />
+                    </span>
+                  </Link>
+                </div>
+
+                <EditorialImage
+                  src="/images/daddieshinor.jpg"
+                  alt="Daddieshinor editorial visual"
+                />
+
+                <EditorialImage
+                  src="/images/premium_photo-1742995782977-ee4b53fecad.png"
+                  alt="Daddieshinor editorial photography"
+                />
+              </aside>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+
+========== src/components/EditorialIntro.tsx ==========
+
+"use client";
+import { fetchPostsReliably } from "@/lib/reliablePosts";
+
+import Image from "next/image";
+import Link from "next/link";
+import {
+  Fragment,
+  useEffect,
+  useState,
+  type CSSProperties,
+} from "react";
+import styles from "./EditorialIntro.module.css";
+
+/* One place to control how many stories the panel shows. */
+const MAX_POSTS = 5;
+
+type WordPressPost = {
+  id: number;
+  slug: string;
+  title?: {
+    rendered?: string;
+  };
+  _embedded?: {
+    "wp:term"?: {
+      taxonomy?: string;
+      name?: string;
+    }[][];
+  };
+};
+
+type Headline = {
+  id: number;
+  number: string;
+  title: string;
+  category: string;
+  href: string;
+};
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+function cleanWpText(value: unknown): string {
+  if (typeof value !== "string") return "";
+
+  const document = new DOMParser().parseFromString(
+    value,
+    "text/html"
+  );
+
+  document
+    .querySelectorAll("script, style, noscript")
+    .forEach((element) => element.remove());
+
+  return (document.body.textContent ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isPost(value: unknown): value is WordPressPost {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value)
+  ) {
+    return false;
+  }
+
+  const post = value as Record<string, unknown>;
+
+  return (
+    typeof post.id === "number" &&
+    typeof post.slug === "string" &&
+    post.slug.trim().length > 0
+  );
+}
+
+function getCategory(post: WordPressPost): string {
+  const terms = (
+    post._embedded?.["wp:term"] ?? []
+  ).flat();
+
+  const category = terms.find(
+    (term) => term.taxonomy === "category"
+  );
+
+  return cleanWpText(category?.name) || "Journal";
+}
+
+function mapHeadline(
+  post: WordPressPost,
+  index: number
+): Headline {
+  return {
+    id: post.id,
+    number: pad(index + 1),
+    title:
+      cleanWpText(post.title?.rendered) || "Untitled",
+    category: getCategory(post),
+    href: `/essays/${encodeURIComponent(post.slug)}`,
+  };
+}
+
+/* Splits text into words > characters so CSS can stagger each letter.
+   Words stay unbroken, so the title still wraps naturally. */
+function Chars({ text }: { text: string }) {
+  const words = text.split(" ");
+  let index = 0;
+
+  return (
+    <>
+      {words.map((word, wordIndex) => (
+        <Fragment key={`${word}-${wordIndex}`}>
+          <span className={styles.word} aria-hidden="true">
+            {Array.from(word).map((char) => {
+              const i = index++;
+
+              return (
+                <span
+                  key={i}
+                  className={styles.char}
+                  style={{ "--i": i } as CSSProperties}
+                >
+                  {char}
+                </span>
+              );
+            })}
+          </span>
+          {wordIndex < words.length - 1 ? " " : null}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+function EditorialHeadlines() {
+  const [headlines, setHeadlines] = useState<Headline[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    let cancelled = false;
+
+
+    async function fetchHeadlines() {
+      try {
+        setLoading(true);
+        setError("");
+
+        const path = `/wp-json/wp/v2/posts?per_page=${MAX_POSTS}&orderby=date&order=desc&_embed=1`;
+
+        const data: unknown = await fetchPostsReliably(path, controller.signal);
+
+        if (!Array.isArray(data)) {
+          throw new Error("Invalid WordPress response.");
+        }
+
+        const mapped = data
+          .filter(isPost)
+          .slice(0, MAX_POSTS)
+          .map(mapHeadline);
+
+        if (cancelled) return;
+
+        setHeadlines(mapped);
+      } catch (requestError) {
+        if (cancelled || controller.signal.aborted) return;
+
+        console.error(
+          "[EDITORIAL HEADLINES]",
+          requestError instanceof Error
+            ? requestError.message
+            : "Unable to load headlines."
+        );
+
+        setError(
+          "Our latest stories are temporarily unavailable."
+        );
+      } finally {
+
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void fetchHeadlines();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [attempt]);
+
+  return (
+    <aside
+      className={styles.headlines}
+      aria-label="Latest Daddieshinor stories"
+    >
+      <div className={styles.headlinesHeader}>
+        <div>
+          <span className={styles.headlinesEyebrow}>
+            The journal
+          </span>
+
+          <h2 className={styles.headlinesTitle}>
+            Worth your attention.
+          </h2>
+        </div>
+
+        <span className={styles.headlinesCount}>
+          {loading
+            ? "..."
+            : `${pad(headlines.length)} / ${pad(MAX_POSTS)}`}
+        </span>
+      </div>
+
+      {loading ? (
+        <div
+          className={styles.headlinesList}
+          role="status"
+          aria-label="Loading latest stories"
+        >
+          {Array.from({ length: MAX_POSTS }).map((_, index) => (
+            <div
+              className={styles.headlineSkeleton}
+              key={index}
+            >
+              <span />
+              <div>
+                <span />
+                <span />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : error ? (
+        <div className={styles.headlinesError}>
+          <p>{error}</p>
+
+          <button
+            type="button"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            ↻ Retry stories <span aria-hidden="true">↗</span>
+          </button>
+        </div>
+      ) : headlines.length > 0 ? (
+        <>
+          <ol className={styles.headlinesList}>
+            {headlines.map((headline, index) => (
+              <li
+                className={styles.headlineItem}
+                key={headline.id}
+                style={{ "--i": index } as CSSProperties}
+              >
+                <Link
+                  href={headline.href}
+                  className={styles.headlineLink}
+                >
+                  <span className={styles.headlineNumber}>
+                    {headline.number}
+                  </span>
+
+                  <span className={styles.headlineContent}>
+                    <span className={styles.headlineCategory}>
+                      {headline.category}
+                    </span>
+
+                    <span className={styles.headlineText}>
+                      {headline.title}
+                    </span>
+                  </span>
+
+                  <span
+                    className={styles.headlineArrow}
+                    aria-hidden="true"
+                  >
+                    ↗
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ol>
+
+          <Link
+            href="/essays"
+            className={styles.exploreJournal}
+          >
+            <span>Explore the journal</span>
+            <span aria-hidden="true">↗</span>
+          </Link>
+        </>
+      ) : (
+        <div className={styles.headlinesEmpty}>
+          <p>New perspectives are on the way.</p>
+          <span>Published stories will appear here.</span>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+export default function EditorialIntro() {
+  return (
+    <section
+      aria-labelledby="editorial-intro-title"
+      className={styles.intro}
+    >
+      <div
+        aria-hidden="true"
+        className={styles.background}
+      >
+        <Image
+          src="/images/136708882ecde7327741ae9ac1310694.jpg"
+          alt=""
+          fill
+          priority
+          sizes="100vw"
+          className={styles.backgroundImage}
+        />
+      </div>
+
+      <div aria-hidden="true" className={styles.overlay} />
+      <div aria-hidden="true" className={styles.grain} />
+      <div aria-hidden="true" className={styles.grid} />
+      <div aria-hidden="true" className={styles.glow} />
+
+      <div className={styles.inner}>
+        <div className={styles.edition}>
+          <span>Daddieshinor / Independent thinking</span>
+          <span>Tech. Culture. Branding. Life.</span>
+        </div>
+
+        <div className={styles.heroContent}>
+          <div className={styles.statement}>
+            <p className={styles.eyebrow}>
+              A different point of view
+            </p>
+
+            <h1
+              id="editorial-intro-title"
+              className={styles.title}
+              aria-label="Look closer. Think deeper."
+            >
+              <span className={styles.line}>
+                <span className={styles.lookCloser}>
+                  <Chars text="LOOK CLOSER." />
+                </span>
+              </span>
+
+              <span className={styles.line}>
+                <span className={styles.outline}>
+                  <Chars text="THINK DEEPER." />
+                  <span
+                    className={styles.caret}
+                    aria-hidden="true"
+                  />
+                </span>
+              </span>
+            </h1>
+
+            <p className={styles.description}>
+              Technology, culture, brands, and the lives we build
+              around them. Stories with something to say.
+            </p>
+
+            <p className={styles.brandMantra} aria-label="Read. Think. Grow.">
+              <span aria-hidden="true">Read</span>
+              <span className={styles.mantraDot} aria-hidden="true" />
+              <span aria-hidden="true">Think</span>
+              <span className={styles.mantraDot} aria-hidden="true" />
+              <span aria-hidden="true">Grow</span>
+            </p>
+          </div>
+
+          <EditorialHeadlines />
+        </div>
+
+        <a href="#journal" className={styles.invitation}>
+          <span className={styles.invitationText}>
+            <span className={styles.read}>
+              Start reading
+            </span>
+
+            <span className={styles.scroll}>
+              Scroll down. Find your perspective.
+            </span>
+          </span>
+
+          <span className={styles.arrow}>
+            <svg
+              viewBox="0 0 120 120"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M60 8v98M17 63l43 43 43-43"
+                stroke="currentColor"
+                strokeWidth="3"
+              />
+            </svg>
+          </span>
+        </a>
+      </div>
+    </section>
+  );
+}
+
+========== src/components/latest.tsx ==========
+
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { motion, type Variants, AnimatePresence } from "framer-motion";
+import { useGlobalLoader } from "@/components/global-loader";
+
+type LatestSectionProps = {
+  onClose?: () => void;
+};
+
+type LatestPost = {
+  category: string;
+  title: string;
+  excerpt: string;
+  image: string;
+  meta: string;
+  href: string;
+  dateISO: string;
+};
+
+type WPPost = {
+  id: number;
+  slug: string;
+  date: string;
+  title?: { rendered?: string };
+  excerpt?: { rendered?: string };
+  _embedded?: {
+    "wp:featuredmedia"?: Array<{
+      source_url?: string;
+      media_details?: {
+        sizes?: {
+          medium_large?: {
+            source_url?: string;
+          };
+        };
+      };
+    }>;
+  };
+};
+
+const cardVariants: Variants = {
+  hidden: { opacity: 0, x: 18 },
+  visible: (i: number) => ({
+    opacity: 1,
+    x: 0,
+    transition: {
+      delay: i * 0.06,
+      duration: 0.45,
+      ease: [0.22, 1, 0.36, 1],
+    },
+  }),
+};
+
+const CATEGORY_SECTIONS = [
+  { label: "Tech", id: 4 },
+  { label: "Culture", id: 17 },
+  { label: "Life", id: 18 },
+  { label: "Brands", id: 13 },
+];
+
+const PER_CATEGORY = 4;
+
+function decodeHtmlEntities(input: string): string {
+  if (typeof window === "undefined") return input;
+
+  const textarea = document.createElement("textarea");
+  textarea.innerHTML = input;
+  return textarea.value;
+}
+
+function stripHtml(input: unknown) {
+  if (typeof input !== "string") return "";
+
+  const withoutTags = input
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return decodeHtmlEntities(withoutTags);
+}
+
+function formatDate(dateStr: string) {
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export default function LatestComponent({ onClose }: LatestSectionProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [posts, setPosts] = useState<LatestPost[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const { start, stop } = useGlobalLoader();
+  const isMounted = useRef(true);
+
+  const ACCENT = "#968e68";
+
+  useEffect(() => {
+    isMounted.current = true;
+    start();
+
+    let cancelled = false;
+
+    async function load() {
+      try {
+        setError(null);
+
+        const results = await Promise.all(
+          CATEGORY_SECTIONS.map(async (cat) => {
+            const path = `/wp-json/wp/v2/posts?_embed&status=publish&per_page=${PER_CATEGORY}&categories=${cat.id}&orderby=date&order=desc`;
+
+            const res = await fetch(
+              `/api/wp-proxy?path=${encodeURIComponent(path)}`,
+              {
+                cache: "no-store",
+              }
+            );
+
+            if (!res.ok) {
+              throw new Error(`Failed to fetch ${cat.label} - status: ${res.status}`);
+            }
+
+            const data: WPPost[] = await res.json();
+            if (!Array.isArray(data) || data.length === 0) return [];
+
+            return data.map((post) => {
+              const media = post?._embedded?.["wp:featuredmedia"]?.[0];
+
+              const image =
+                media?.media_details?.sizes?.medium_large?.source_url ||
+                media?.source_url ||
+                "/fallback.jpg";
+
+              const title = stripHtml(post?.title?.rendered) || "Untitled";
+
+              const excerptRaw = stripHtml(post?.excerpt?.rendered || "");
+              const excerpt =
+                excerptRaw.length > 110
+                  ? excerptRaw.slice(0, 110) + "…"
+                  : excerptRaw;
+
+              return {
+                category: cat.label,
+                title,
+                excerpt: excerpt || "Read the latest essay.",
+                image,
+                meta: formatDate(post.date),
+                href: `/essays/${post.slug}`,
+                dateISO: post.date,
+              } as LatestPost;
+            });
+          })
+        );
+
+        const flat = results.flat();
+
+        const deduped = Array.from(
+          new Map(flat.map((p) => [p.href, p])).values()
+        ).sort(
+          (a, b) =>
+            new Date(b.dateISO).getTime() - new Date(a.dateISO).getTime()
+        );
+
+        if (!cancelled && isMounted.current) {
+          setPosts(deduped);
+        }
+      } catch (err) {
+        console.error(err);
+        if (!cancelled && isMounted.current) {
+          setError("Couldn't load latest posts. Try again later.");
+        }
+      } finally {
+        if (!cancelled) stop();
+      }
+    }
+
+    load();
+
+    return () => {
+      cancelled = true;
+      isMounted.current = false;
+      stop();
+    };
+  }, [start, stop]);
+
+  useEffect(() => {
+    if (!onClose) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  const scrollByOneCard = (direction: "left" | "right") => {
+    const container = scrollRef.current;
+    if (!container) return;
+
+    const card = container.querySelector<HTMLElement>("[data-latest-card]");
+    const cardWidth = card?.offsetWidth ?? 280;
+    const gap = 16;
+    const amount = cardWidth + gap;
+
+    container.scrollBy({
+      left: direction === "left" ? -amount : amount,
+      behavior: "smooth",
+    });
+  };
+
+  const showArrows = posts.length > 0;
+  const Wrapper = onClose ? "div" : "section";
+
+  const content = (
+    <section className="ds-latest mx-auto w-full border-t border-black/20 py-8 dark:border-white/20 md:py-10">
+      <div className="mb-6 flex items-end justify-between gap-4">
+        <div>
+          <div className="inline-flex items-center gap-2 rounded-full border border-black/10 bg-white px-3 py-1 text-[11px] font-black uppercase tracking-widest text-black/70 dark:border-white/10 dark:bg-zinc-950 dark:text-white/70">
+            Fresh signals
+          </div>
+
+          <h2 className="mt-3 text-2xl font-black tracking-tight text-black dark:text-white md:text-3xl">
+            Latest
+          </h2>
+
+          <div className="mt-3 h-1 w-16 rounded-full bg-black dark:bg-white" />
+        </div>
+
+        <div className="flex items-center gap-2">
+          {showArrows && (
+            <>
+              <button
+                onClick={() => scrollByOneCard("left")}
+                aria-label="Scroll left"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-300 bg-white transition hover:border-[#968e68] hover:bg-[#968e68]/10 dark:border-zinc-700 dark:bg-zinc-950 dark:hover:border-[#968e68] dark:hover:bg-[#968e68]/10"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                onClick={() => scrollByOneCard("right")}
+                aria-label="Scroll right"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-300 bg-white transition hover:border-[#968e68] hover:bg-[#968e68]/10 dark:border-zinc-700 dark:bg-zinc-950 dark:hover:border-[#968e68] dark:hover:bg-[#968e68]/10"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </>
+          )}
+
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close latest posts"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-300 bg-white transition hover:border-[#968e68] hover:bg-[#968e68]/10 dark:border-zinc-700 dark:bg-zinc-950 dark:hover:border-[#968e68] dark:hover:bg-[#968e68]/10"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <div className="mb-6 rounded-2xl border border-red-200/60 bg-red-50/60 p-4 text-sm text-red-700 dark:border-red-800/50 dark:bg-red-950/30 dark:text-red-300">
+          {error}
+        </div>
+      )}
+
+      <div className="relative overflow-hidden rounded-2xl border border-black/5 bg-white/60 p-3 shadow-sm dark:border-white/10 dark:bg-zinc-950/40">
+        <div className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-white/90 to-transparent dark:from-zinc-950/90" />
+        <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-white/90 to-transparent dark:from-zinc-950/90" />
+
+        <div
+          ref={scrollRef}
+          className="flex gap-4 overflow-x-auto scroll-smooth snap-x snap-mandatory overscroll-x-contain scrollbar-hide pl-2 pr-6"
+        >
+          {posts.map((post, i) => (
+            <motion.div
+              key={post.href}
+              custom={i}
+              initial="hidden"
+              whileInView="visible"
+              viewport={{ once: true, margin: "-80px" }}
+              variants={cardVariants}
+              data-latest-card
+              className="group w-[260px] shrink-0 snap-start sm:w-[280px]"
+            >
+              <Link href={post.href} className="block" onClick={onClose}>
+                <div className="relative aspect-[4/3] overflow-hidden rounded-2xl ring-1 ring-black/5 shadow-sm transition group-hover:shadow-md group-hover:ring-[#968e68]/40 dark:ring-white/10 dark:group-hover:ring-[#968e68]/35">
+                  <Image
+                    src={post.image}
+                    alt={post.title}
+                    fill
+                    className="object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
+
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-black/5 to-transparent opacity-70" />
+
+                  <div className="absolute left-3 top-3">
+                    <span
+                      className="inline-flex items-center rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-widest text-white backdrop-blur"
+                      style={{ backgroundColor: `${ACCENT}CC` }}
+                    >
+                      {post.category}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3 px-1">
+                  <h3 className="line-clamp-2 text-[15px] font-black leading-snug text-black transition-colors group-hover:text-[#968e68] dark:text-white">
+                    {post.title}
+                  </h3>
+
+                  <p className="mt-2 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-600 dark:text-zinc-400">
+                    {post.excerpt}
+                  </p>
+
+                  <time className="mt-2 block text-[11px] font-semibold text-zinc-500 dark:text-zinc-500">
+                    {post.meta}
+                  </time>
+                </div>
+              </Link>
+            </motion.div>
+          ))}
+
+          {!posts.length && !error && (
+            <div className="flex w-full items-center justify-center py-8 text-sm text-zinc-500 dark:text-zinc-400">
+              Loading latest posts…
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+
+  if (!onClose) {
+    return content;
+  }
+
+  return (
+    <AnimatePresence>
+      <div
+        className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-sm"
+        onClick={onClose}
+      >
+        <motion.div
+          initial={{ opacity: 0, y: 16, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 16, scale: 0.98 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="absolute inset-x-0 top-[8vh] mx-auto max-h-[84vh] w-[min(1180px,calc(100%-24px))] overflow-y-auto rounded-[28px] border border-white/10 bg-[#f5f2e8] shadow-2xl dark:bg-zinc-950"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {content}
+        </motion.div>
+      </div>
+    </AnimatePresence>
+  );
+}

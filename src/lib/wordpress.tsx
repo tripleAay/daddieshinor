@@ -1,3 +1,6 @@
+
+import { decodeHtml } from "@/lib/decode-html";
+
 const WP_URL = process.env.NEXT_PUBLIC_WP_URL!;
 
 export async function getPosts() {
@@ -12,7 +15,12 @@ export async function getPosts() {
   );
 
   if (!res.ok) {
-    console.error("WordPress fetch failed:", res.status, res.statusText);
+    console.error(
+      "WordPress fetch failed:",
+      res.status,
+      res.statusText
+    );
+
     throw new Error("Failed to fetch posts");
   }
 
@@ -21,16 +29,21 @@ export async function getPosts() {
   return posts.map((post: any) => ({
     id: post.id,
     slug: post.slug,
-    title: post.title.rendered,
-    excerpt: post.excerpt.rendered,
+
+    title: decodeHtml(post.title?.rendered),
+
+    excerpt: post.excerpt?.rendered ?? "",
+
     date: post.date,
 
-    // ✅ SAFE FEATURED IMAGE EXTRACTION
     featuredImage:
-      post._embedded?.["wp:featuredmedia"]?.[0]?.source_url ?? null,
+      post._embedded?.["wp:featuredmedia"]?.[0]
+        ?.source_url ?? null,
 
-    // optional extras
     categories: post.categories,
-    author: post._embedded?.author?.[0]?.name ?? "Admin",
+
+    author: decodeHtml(
+      post._embedded?.author?.[0]?.name ?? "Admin"
+    ),
   }));
 }

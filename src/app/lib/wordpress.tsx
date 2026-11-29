@@ -1,3 +1,5 @@
+import { decodeHtml } from "@/lib/decode-html";
+
 const WP_URL = process.env.NEXT_PUBLIC_WP_URL!;
 
 export async function getPosts() {
@@ -21,7 +23,7 @@ export async function getPosts() {
   return posts.map((post: any) => ({
     id: post.id,
     slug: post.slug,
-    title: post.title.rendered,
+    title: decodeHtml(post.title.rendered),
     excerpt: post.excerpt.rendered,
     date: post.date,
 
