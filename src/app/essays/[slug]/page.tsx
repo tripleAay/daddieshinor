@@ -1,3 +1,4 @@
+import { cache } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
@@ -131,7 +132,7 @@ function getReadingTime(html: string): string {
 }
 
 // --------------------- Data Fetch ---------------------
-async function fetchPost(slug: string): Promise<WPPost | null> {
+async function fetchPostUncached(slug: string): Promise<WPPost | null> {
   const url = `${WP_BASE_URL}/wp-json/wp/v2/posts?_embed&status=publish&slug=${encodeURIComponent(slug)}`;
 
   const maxAttempts = 2;
@@ -194,22 +195,14 @@ async function fetchPost(slug: string): Promise<WPPost | null> {
 }
 
 // --------------------- Static Params ---------------------
+const fetchPost = cache(fetchPostUncached);
+
+export const dynamicParams = true;
+
+export const revalidate = 300;
+
 export async function generateStaticParams() {
-  try {
-    const res = await fetch(
-      `${WP_BASE_URL}/wp-json/wp/v2/posts?per_page=30&status=publish&orderby=date&order=desc`,
-      {
-        next: { revalidate: 3600 },
-      }
-    );
-
-    if (!res.ok) return [];
-
-    const posts: WPPost[] = await res.json();
-    return posts.map((post) => ({ slug: post.slug }));
-  } catch {
-    return [];
-  }
+  return [];
 }
 
 // --------------------- Metadata ---------------------

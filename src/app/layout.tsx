@@ -1,3 +1,4 @@
+import ImageProtection from "@/components/ImageProtection";
 import type { Metadata } from "next";
 import "../app/globals.css";
 import { AudioProvider } from "../components/audioProvider";
@@ -81,7 +82,8 @@ export default function RootLayout({
             <Toaster />
           </AudioProvider>
         </Providers>
-      </body>
+      <ImageProtection />
+</body>
     </html>
   );
 }
