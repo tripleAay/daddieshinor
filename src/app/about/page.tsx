@@ -10,18 +10,18 @@ export const metadata: Metadata = {
   description:
     "Daddieshinor is a media platform exploring technology, culture, life, and brands with depth, clarity, and perspective — thoughtful writing for a noisy world.",
   alternates: {
-    canonical: "https://daddieshinor.com/about",
+    canonical: "https://www.daddieshinor.com/about",
   },
   openGraph: {
     title: "About Daddieshinor",
     description:
       "Daddieshinor is a media platform exploring technology, culture, life, and brands with depth, clarity, and perspective.",
-    url: "https://daddieshinor.com/about",
+    url: "https://www.daddieshinor.com/about",
     siteName: "Daddieshinor",
     type: "website",
     images: [
       {
-        url: "https://daddieshinor.com/og/about.jpg",
+        url: "https://www.daddieshinor.com/og/about.jpg",
         width: 1200,
         height: 630,
         alt: "About Daddieshinor",
@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     title: "About Daddieshinor",
     description:
       "Daddieshinor is a media platform exploring technology, culture, life, and brands with depth, clarity, and perspective.",
-    images: ["https://daddieshinor.com/og/about.jpg"],
+    images: ["https://www.daddieshinor.com/og/about.jpg"],
   },
 };
 

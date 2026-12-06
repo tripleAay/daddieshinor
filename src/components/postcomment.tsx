@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { MessageSquare, Send, Loader2, PenSquare } from "lucide-react";
 
 const WP_BASE_URL = (
-  process.env.NEXT_PUBLIC_WP_URL || "https://daddieshinor.com"
+  process.env.NEXT_PUBLIC_WP_URL || "https://api.daddieshinor.com"
 ).replace(/\/+$/, "");
 
 type WPComment = {

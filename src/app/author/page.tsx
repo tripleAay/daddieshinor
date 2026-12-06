@@ -11,11 +11,11 @@ const description = "Meet Shina Hustlé, software engineer, brand designer, and 
 export const metadata: Metadata = {
   title: "Shina Hustlé — Engineer, Designer & Writer | Daddieshinor",
   description,
-  alternates: { canonical: "https://daddieshinor.com/author" },
+  alternates: { canonical: "https://www.daddieshinor.com/author" },
   openGraph: {
     title: "Shina Hustlé — The person behind the perspective",
     description,
-    url: "https://daddieshinor.com/author",
+    url: "https://www.daddieshinor.com/author",
     siteName: "Daddieshinor",
     type: "profile",
     images: [{ url: "/shine.jpeg", width: 912, height: 1120, alt: "Portrait of Shina Hustlé" }],

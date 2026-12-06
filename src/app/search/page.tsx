@@ -7,7 +7,7 @@ import { Facebook, Twitter, Link2 } from "lucide-react";
 import Header from "@/components/header";
 import NewsletterCard from "@/components/newsletterCard";
 
-const WP_BASE_URL = process.env.NEXT_PUBLIC_WP_URL || "https://daddieshinor.com";
+const WP_BASE_URL = process.env.NEXT_PUBLIC_WP_URL || "https://api.daddieshinor.com";
 
 type SearchResult = {
   id: number;

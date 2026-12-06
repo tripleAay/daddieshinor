@@ -9,13 +9,13 @@ export const metadata: Metadata = {
   description:
     "Daddieshinor's guiding principles: thoughtful writing, intellectual honesty, and a commitment to meaning over noise in technology, culture, life, and branding.",
   alternates: {
-    canonical: "https://daddieshinor.com/editorial-ethos",
+    canonical: "https://www.daddieshinor.com/editorial-ethos",
   },
   openGraph: {
     title: "Editorial Ethos — Daddieshinor",
     description:
       "Our commitment to thoughtful, honest writing that seeks meaning in technology, culture, life, and branding.",
-    url: "https://daddieshinor.com/editorial-ethos",
+    url: "https://www.daddieshinor.com/editorial-ethos",
     siteName: "Daddieshinor",
     type: "article",
   },

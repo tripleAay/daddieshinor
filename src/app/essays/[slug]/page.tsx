@@ -13,7 +13,7 @@ const WP_BASE_URL = (
 ).replace(/\/+$/, "");
 
 const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL || "https://daddieshinor.com"
+  process.env.NEXT_PUBLIC_SITE_URL || "https://www.daddieshinor.com"
 ).replace(/\/+$/, "");
 
 // --------------------- Types ---------------------
@@ -132,23 +132,65 @@ function getReadingTime(html: string): string {
 
 // --------------------- Data Fetch ---------------------
 async function fetchPost(slug: string): Promise<WPPost | null> {
-  const url = `${WP_BASE_URL}/wp-json/wp/v2/posts?_embed&status=publish&slug=${encodeURIComponent(
-    slug
-  )}`;
+  const url = `${WP_BASE_URL}/wp-json/wp/v2/posts?_embed&status=publish&slug=${encodeURIComponent(slug)}`;
 
-  try {
-    const res = await fetch(url, {
-      next: { revalidate: 300 },
-    });
+  const maxAttempts = 2;
+  let lastError: unknown;
 
-    if (!res.ok) return null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        next: { revalidate: 300 },
+        headers: {
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(15000),
+      });
 
-    const data: WPPost[] = await res.json();
-    return data?.[0] || null;
-  } catch (error) {
-    console.error("Error fetching post:", error);
-    return null;
+      if (!res.ok) {
+        throw new Error(`WordPress returned HTTP ${res.status}`);
+      }
+
+      const data: unknown = await res.json();
+
+      if (!Array.isArray(data)) {
+        throw new Error("Invalid WordPress response");
+      }
+
+      if (data.length === 0) {
+        return null;
+      }
+
+      const post = data[0] as WPPost;
+
+      if (
+        !post ||
+        typeof post.id !== "number" ||
+        post.slug !== slug ||
+        typeof post.title?.rendered !== "string" ||
+        typeof post.content?.rendered !== "string"
+      ) {
+        throw new Error("Invalid WordPress article data");
+      }
+
+      return post;
+    } catch (error) {
+      lastError = error;
+
+      console.error(
+        `WordPress article fetch failed: ${slug}, attempt ${attempt + 1}`,
+        error
+      );
+
+      if (attempt < maxAttempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 750));
+      }
+    }
   }
+
+  throw new Error(`Unable to retrieve article: ${slug}`, {
+    cause: lastError,
+  });
 }
 
 // --------------------- Static Params ---------------------
@@ -192,12 +234,12 @@ const contentText = stripHtml(post.content?.rendered || "");
 const excerptText = stripHtml(post.excerpt?.rendered || "");
 
 const desc =
+  excerptText.slice(0, 160) ||
   contentText.slice(0, 160) ||
-  excerptText ||
   `${title} — an essay from Daddieshinor.`;
 
   const featured = getFeatured(post);
-  const canonicalUrl = `${SITE_URL}/essays/${slug}`;
+  const canonicalUrl = `${SITE_URL}/essays/${post.slug}`;
 
   return {
     title: `${title} | Daddieshinor`,
@@ -254,7 +296,7 @@ export default async function EssayPage({ params }: PageProps) {
   const primaryCategory = getPrimaryCategory(post);
   const safeHtml = sanitizeWpHtml(post.content?.rendered || "");
   const readingTime = getReadingTime(post.content?.rendered || "");
-  const canonicalUrl = `${SITE_URL}/essays/${slug}`;
+  const canonicalUrl = `${SITE_URL}/essays/${post.slug}`;
 
   const articleSchema = {
   "@context": "https://schema.org",
@@ -281,7 +323,7 @@ export default async function EssayPage({ params }: PageProps) {
     name: "Daddieshinor",
     logo: {
       "@type": "ImageObject",
-      url: `${SITE_URL}/logo.png`,
+      url: `${SITE_URL}/DS.png`,
     },
   },
 
@@ -292,14 +334,6 @@ export default async function EssayPage({ params }: PageProps) {
 
   articleSection: primaryCategory.name,
 
-  keywords: [
-    "productivity",
-    "burnout",
-    "discipline",
-    "self improvement",
-    "growth mindset",
-  ],
-
   wordCount: stripHtml(post.content?.rendered || "").split(/\s+/).length,
 };
 
@@ -308,7 +342,7 @@ export default async function EssayPage({ params }: PageProps) {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(articleSchema),
+          __html: JSON.stringify(articleSchema).replace(/</g, "\\u003c"),
         }}
       />
 

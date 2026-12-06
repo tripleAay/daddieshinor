@@ -10,7 +10,7 @@ import { useGlobalLoader } from "@/components/global-loader";
    CONFIG
 ──────────────────────────────────────────────── */
 const WP_BASE_URL =
-  process.env.NEXT_PUBLIC_WP_URL || "https://daddieshinor.com";
+  process.env.NEXT_PUBLIC_WP_URL || "https://api.daddieshinor.com";
 
 const BRANDS_CATEGORY_ID = 13;
 

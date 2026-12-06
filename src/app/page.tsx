@@ -89,7 +89,7 @@ export const metadata: Metadata = {
     "Daddieshinor blog",
   ],
 
-  metadataBase: new URL("https://daddieshinor.com"),
+  metadataBase: new URL("https://www.daddieshinor.com"),
 
   icons: {
     icon: [
@@ -120,7 +120,7 @@ export const metadata: Metadata = {
     title: "Daddieshinor — Ideas That Shape How We Think",
     description:
       "A media platform exploring technology, culture, life, and brands with depth, clarity, and perspective. Thoughtful essays, sharp analysis, and real-world insights from Africa and beyond.",
-    url: "https://daddieshinor.com",
+    url: "https://www.daddieshinor.com",
     siteName: "Daddieshinor",
     type: "website",
     locale: "en_US",
@@ -151,7 +151,7 @@ export const metadata: Metadata = {
   },
 
   alternates: {
-    canonical: "https://daddieshinor.com",
+    canonical: "https://www.daddieshinor.com",
   },
 
   robots: {
@@ -284,8 +284,8 @@ export default function Home() {
             "@context": "https://schema.org",
             "@type": "Organization",
             name: "Daddieshinor",
-            url: "https://daddieshinor.com",
-            logo: "https://daddieshinor.com/DS.png",
+            url: "https://www.daddieshinor.com",
+            logo: "https://www.daddieshinor.com/DS.png",
             description:
               "A media platform exploring technology, culture, life, and brands with depth, clarity, and perspective.",
             sameAs: [
@@ -307,7 +307,7 @@ export default function Home() {
             "@context": "https://schema.org",
             "@type": "WebSite",
             name: "Daddieshinor",
-            url: "https://daddieshinor.com",
+            url: "https://www.daddieshinor.com",
             description:
               "Technology, culture, life, and brand insights.",
           }),

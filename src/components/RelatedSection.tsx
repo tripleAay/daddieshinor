@@ -33,7 +33,7 @@ type RelatedPostsProps = {
   categoryName?: string;
 };
 
-const WP_BASE_URL = process.env.NEXT_PUBLIC_WP_URL || "https://daddieshinor.com";
+const WP_BASE_URL = process.env.NEXT_PUBLIC_WP_URL || "https://api.daddieshinor.com";
 
 const ACCENT = "#968e68";
 

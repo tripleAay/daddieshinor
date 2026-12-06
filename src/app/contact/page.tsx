@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   title: "Contact Daddieshinor — Get in Touch",
   description:
     "Contact Daddieshinor for questions, feedback, partnerships, or collaborations.",
-  alternates: { canonical: "https://daddieshinor.com/contact" },
+  alternates: { canonical: "https://www.daddieshinor.com/contact" },
 };
 
 export default function ContactPage() {

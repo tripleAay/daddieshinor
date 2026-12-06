@@ -9,7 +9,7 @@ export const metadata: Metadata = {
     title: "Partnerships – Daddieshinor",
     description:
       "Collaborate with Daddieshinor to reach thoughtful readers across Africa and beyond. Sponsored insights, brand stories, and meaningful visibility — done with integrity.",
-    url: "https://daddieshinor.com/partnerships",
+    url: "https://www.daddieshinor.com/partnerships",
     siteName: "Daddieshinor",
     type: "website",
     images: [

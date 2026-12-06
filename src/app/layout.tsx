@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   description:
     "Where tech meets thought — Africa's leading space for culture, branding, tech & life.",
 
-  metadataBase: new URL("https://daddieshinor.com"),
+  metadataBase: new URL("https://www.daddieshinor.com"),
 
   // Verification for Google Search Console (URL prefix property)
   // Use ONLY the code string (no "google-site-verification=" prefix)
@@ -25,7 +25,7 @@ export const metadata: Metadata = {
     title: "Daddieshinor",
     description:
       "Where tech meets thought — Africa's leading space for culture, branding, tech & life.",
-    url: "https://daddieshinor.com",
+    url: "https://www.daddieshinor.com",
     siteName: "Daddieshinor",
     images: [
       {
@@ -50,7 +50,6 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       { url: "/DS.png", type: "image/png", sizes: "any" },
-      { url: "/favicon.ico", sizes: "any" },
     ],
     apple: "/DS.png",
     shortcut: "/DS.png",
