@@ -1,8 +1,7 @@
-"use client";
+﻿"use client";
 
-import { FormEvent, useMemo, useState } from "react";
-import { toast } from "react-toastify";
-import { Sparkles } from "lucide-react";
+import { FormEvent, useState } from "react";
+import { ArrowRight, Check, Loader2 } from "lucide-react";
 import { subscribeGuest } from "@/app/lib/subscribeGuest";
 
 interface NewsletterCardProps {
@@ -17,157 +16,141 @@ interface NewsletterCardProps {
 export default function NewsletterCard({
   title,
   subtitle,
-  badgeText = "Newsletter",
-  buttonText = "Subscribe",
-  footerText = "powered by fynaro tech",
+  badgeText = "The Edition",
+  buttonText = "Join the readership",
+  footerText = "Independent thinking. Delivered to your inbox.",
   source = "daddieshinor_post_sidebar",
 }: NewsletterCardProps) {
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState(false);
+  const [message, setMessage] = useState("");
 
-  const toastBase = useMemo(
-    () => ({
-      position: "bottom-right" as const,
-      autoClose: 2600,
-      hideProgressBar: true,
-      closeOnClick: true,
-      pauseOnHover: true,
-      draggable: true,
-      theme: "colored" as const,
-      style: {
-        borderRadius: "12px",
-        boxShadow: "0 10px 24px rgba(0,0,0,.12)",
-        fontWeight: 700,
-      },
-    }),
-    []
-  );
-
-  const showBrandToast = {
-    success: (msg: string) =>
-      toast.success(`✅ ${msg}`, {
-        ...toastBase,
-        className:
-          "bg-[#f8f7e8] text-black border border-black/10",
-      }),
-    error: (msg: string) =>
-      toast.error(`⚠️ ${msg}`, {
-        ...toastBase,
-        className:
-          "bg-[#fff1f2] text-black border border-rose-200",
-      }),
-    loading: (msg: string) =>
-      toast.loading(msg, {
-        ...toastBase,
-        autoClose: false,
-        closeOnClick: false,
-        draggable: false,
-        className:
-          "bg-black text-white border border-white/10",
-      }),
-  };
-
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-
-    const cleanName = name.trim();
-    const cleanEmail = email.trim().toLowerCase();
-
-    if (!cleanName) return showBrandToast.error("Enter your name.");
-    if (!cleanEmail) return showBrandToast.error("Enter your email.");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      return showBrandToast.error("Invalid email.");
-    }
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
 
     if (loading) return;
-    setLoading(true);
 
-    const toastId = showBrandToast.loading("Subscribing...");
+    setLoading(true);
+    setMessage("");
 
     try {
       const result = await subscribeGuest({
-        name: cleanName,
-        email: cleanEmail,
+        email: email.trim().toLowerCase(),
         source,
       });
 
-      toast.update(toastId, {
-        render: result?.message || "You’re in 💌",
-        type: "success",
-        isLoading: false,
-        autoClose: 2200,
-      });
+      if (!result.ok) {
+        throw new Error(result.message || "Subscription failed.");
+      }
 
-      setName("");
+      setSuccess(true);
+      setMessage(
+        result.duplicate
+          ? "You are already subscribed."
+          : "Welcome to the readership."
+      );
+
       setEmail("");
-    } catch (err) {
-      toast.update(toastId, {
-        render:
-          err instanceof Error
-            ? err.message
-            : "Something went wrong.",
-        type: "error",
-        isLoading: false,
-        autoClose: 2800,
-      });
+
+      try {
+        localStorage.setItem(
+          "daddieshinor_subscribe_seen_v1",
+          "true"
+        );
+      } catch {
+        // Preserve successful subscription.
+      }
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Please try again."
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-      
-      {/* Badge */}
-      <div className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-[#f8f7e8] px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-black dark:border-white/10 dark:bg-zinc-800 dark:text-white">
-        <Sparkles className="h-3 w-3 text-[#968e68]" />
-        {badgeText}
-      </div>
+    <section className="rounded-lg border border-[#c3bb61]/25
+      bg-[#101010] p-5 text-[#f4f1e9]">
 
-      {/* Title */}
-      <h3 className="mt-2 text-[15px] font-extrabold leading-snug text-black dark:text-white">
+      <p className="text-[10px] font-semibold uppercase
+        tracking-[0.2em] text-[#c3bb61]">
+        Daddieshinor / {badgeText}
+      </p>
+
+      <div className="my-4 h-px bg-white/10" />
+
+      <h3 className="font-serif text-2xl leading-tight">
         {title}
       </h3>
 
-      {/* Subtitle */}
-      <p className="mt-1 text-[12px] leading-[1.4] text-zinc-600 dark:text-zinc-400">
+      <p className="mt-3 text-xs leading-relaxed text-zinc-400">
         {subtitle}
       </p>
 
-      {/* Form */}
-      <form onSubmit={handleSubmit} className="mt-3 space-y-2.5">
-        <input
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Name"
-          required
-          className="w-full h-9 rounded-lg border border-zinc-300 bg-white px-3 text-[13px] text-black outline-none placeholder:text-zinc-400 focus:border-[#968e68] focus:ring-1 focus:ring-[#968e68]/30 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
-        />
+      {success ? (
+        <div role="status" className="mt-5 flex items-center
+          gap-2 text-sm text-[#c3bb61]">
+          <Check size={18} />
+          {message}
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="mt-5 space-y-3">
+          <input
+            type="email"
+            aria-label="Email address"
+            autoComplete="email"
+            required
+            maxLength={254}
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="Your email address"
+            className="h-12 w-full rounded-sm border border-white/15
+            bg-[#181818] px-3 text-base text-white outline-none
+            focus:border-[#c3bb61]"
+          />
 
-        <input
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="Email"
-          required
-          className="w-full h-9 rounded-lg border border-zinc-300 bg-white px-3 text-[13px] text-black outline-none placeholder:text-zinc-400 focus:border-[#968e68] focus:ring-1 focus:ring-[#968e68]/30 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
-        />
+          <button
+            type="submit"
+            disabled={loading}
+            className="flex min-h-12 w-full items-center justify-center
+            gap-2 rounded-sm bg-[#c3bb61] px-3 py-3
+            text-xs font-semibold text-black transition
+            hover:bg-[#d4cc79] disabled:opacity-60"
+          >
+            {loading ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <>
+                {buttonText}
+                <ArrowRight size={15} />
+              </>
+            )}
+          </button>
 
-        <button
-          type="submit"
-          disabled={loading}
-          className="w-full h-9 rounded-lg bg-black text-[13px] font-semibold text-white transition hover:opacity-90 disabled:opacity-60 dark:bg-white dark:text-black"
-        >
-          {loading ? "..." : buttonText}
-        </button>
-      </form>
+          {message && (
+            <p role="alert" className="text-xs text-rose-400">
+              {message}
+            </p>
+          )}
+        </form>
+      )}
 
-      {/* Footer */}
-      <p className="mt-3 text-center text-[10px] text-zinc-500 dark:text-zinc-400">
+      <p className="mt-4 text-center text-[10px]
+        leading-relaxed text-zinc-400">
         {footerText}
       </p>
-    </div>
+
+      <p className="mt-2 text-center text-[10px] text-zinc-400">
+        Subscribe to receive our newsletter.
+        <br />
+        <a href="/privacy" className="underline">
+          Privacy policy
+        </a>
+      </p>
+    </section>
   );
 }

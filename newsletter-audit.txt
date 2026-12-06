@@ -1,0 +1,1096 @@
+﻿
+========== src\components\subscribeModal.tsx ==========
+"use client";
+
+import { FormEvent, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Sparkles, X } from "lucide-react";
+import { subscribeGuest } from "@/app/lib/subscribeGuest";
+
+const STORAGE_KEY = "daddieshinor_subscribe_seen_v1";
+
+type SubscribeModalProps = {
+  isOpen: boolean;
+  onClose: () => void;
+};
+
+export function SubscribeModal({ isOpen, onClose }: SubscribeModalProps) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [message, setMessage] = useState("");
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanName || !cleanEmail) {
+      setStatus("error");
+      setMessage("Please enter your name and email.");
+      return;
+    }
+
+    setStatus("loading");
+    setMessage("");
+
+    try {
+      const result = await subscribeGuest({
+        name: cleanName,
+        email: cleanEmail,
+        source: "daddieshinor_modal",
+      });
+
+      setStatus("success");
+      setMessage(result.message || "Youâ€™re in ðŸ’Œ");
+
+      setName("");
+      setEmail("");
+
+      if (typeof window !== "undefined") {
+        localStorage.setItem(STORAGE_KEY, "true");
+        sessionStorage.removeItem("daddieshinor_subscribe_closed_session");
+      }
+
+      setTimeout(() => {
+        onClose();
+      }, 1800);
+    } catch (error) {
+      setStatus("error");
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Something went wrong. Please try again."
+      );
+    }
+  };
+
+  const internalClose = () => {
+    onClose();
+  };
+
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <>
+          <motion.button
+            type="button"
+            aria-label="Close subscribe modal overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]"
+            onClick={internalClose}
+          />
+
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            transition={{ duration: 0.24, ease: "easeOut" }}
+            className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6 pointer-events-none"
+          >
+            <div
+              className="pointer-events-auto relative w-full max-w-sm rounded-xl border border-zinc-200 bg-white p-4 shadow-[0_18px_60px_rgba(0,0,0,0.16)] dark:border-zinc-800 dark:bg-zinc-900"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                onClick={internalClose}
+                className="absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50 hover:text-black dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
+                aria-label="Close"
+                type="button"
+              >
+                <X size={16} />
+              </button>
+
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-[#f8f7e8] px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-black dark:border-white/10 dark:bg-zinc-800 dark:text-white">
+                <Sparkles className="h-3 w-3 text-[#968e68]" />
+                Newsletter
+              </div>
+n
+              <h2 className="mt-2 pr-8 text-[15px] font-extrabold leading-snug text-black dark:text-white">
+                Stay in the loop
+              </h2>
+
+              <p className="mt-1 text-[12px] leading-[1.45] text-zninc-600 dark:text-zinc-400">
+               Get exclusive updates, tech insights & culture vibes straight to your inbox â€“ no spam, promise ðŸ’Œ
+              </p>
+
+              <form onSubmit={handleSubmit} className="mt-3 space-y-2.5">
+                <input
+                  id="subscriber-name"
+                  type="text"
+                  placeholder="Name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-zinc-300 bg-white px-3 text-[13px] text-black outline-none placeholder:text-zinc-400 transition focus:border-[#968e68] focus:ring-1 focus:ring-[#968e68]/30 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
+                />
+
+                <input
+                  id="subscriber-email"
+                  type="email"
+                  placeholder="Email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  className="h-9 w-full rounded-lg border border-zinc-300 bg-white px-3 text-[13px] text-black outline-none placeholder:text-zinc-400 transition focus:border-[#968e68] focus:ring-1 focus:ring-[#968e68]/30 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
+                />
+
+                <button
+                  type="submit"
+                  disabled={status === "loading"}
+                  className="h-9 w-full rounded-lg bg-black text-[13px] font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-black"
+                >
+                  {status === "loading" ? "Subscribing..." : "Subscribe"}
+                </button>
+
+                {message && (
+                  <p
+                    className={`text-[12px] leading-relaxed ${
+                      status === "success"
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-rose-600 dark:text-rose-400"
+                    }`}
+                  >
+                    {message}
+                  </p>
+                )}
+              </form>
+
+              <p className="mt-3 text-center text-[10px] text-zinc-500 dark:text-zinc-400">
+                We respect your inbox. Unsubscribe anytime.
+              </p>
+            </div>
+          </motion.div>
+        </>
+      )}
+    </AnimatePresence>
+  );
+}
+
+========== src\components\subscribepopup.tsx ==========
+"use client";
+
+import { useEffect, useState } from "react";
+import { SubscribeModal } from "@/components/subscribeModal";
+
+const FOREVER_KEY = "daddieshinor_subscribe_seen_v1";
+const SESSION_KEY = "daddieshinor_subscribe_closed_session";
+
+export function SubscribeModalTrigger() {
+  const [isOpen, setIsOpen] = useState(false);
+  const [hasChecked, setHasChecked] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const hasSubscribed = localStorage.getItem(FOREVER_KEY);
+    const closedThisSession = sessionStorage.getItem(SESSION_KEY);
+
+    setHasChecked(true);
+
+    if (!hasSubscribed && !closedThisSession) {
+      const timer = setTimeout(() => {
+        setIsOpen(true);
+      }, 5000);
+
+      return () => clearTimeout(timer);
+    }
+  }, []);
+
+  const handleClose = () => {
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem(SESSION_KEY, "true");
+    }
+    setIsOpen(false);
+  };
+
+  if (!hasChecked) return null;
+
+  return <SubscribeModal isOpen={isOpen} onClose={handleClose} />;
+}
+
+========== src\components\newsletterCard.tsx ==========
+"use client";
+
+import { FormEvent, useMemo, useState } from "react";
+import { toast } from "react-toastify";
+import { Sparkles } from "lucide-react";
+import { subscribeGuest } from "@/app/lib/subscribeGuest";
+
+interface NewsletterCardProps {
+  title: string;
+  subtitle: string;
+  badgeText?: string;
+  buttonText?: string;
+  footerText?: string;
+  source?: string;
+}
+
+export default function NewsletterCard({
+  title,
+  subtitle,
+  badgeText = "Newsletter",
+  buttonText = "Subscribe",
+  footerText = "powered by fynaro tech",
+  source = "daddieshinor_post_sidebar",
+}: NewsletterCardProps) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const toastBase = useMemo(
+    () => ({
+      position: "bottom-right" as const,
+      autoClose: 2600,
+      hideProgressBar: true,
+      closeOnClick: true,
+      pauseOnHover: true,
+      draggable: true,
+      theme: "colored" as const,
+      style: {
+        borderRadius: "12px",
+        boxShadow: "0 10px 24px rgba(0,0,0,.12)",
+        fontWeight: 700,
+      },
+    }),
+    []
+  );
+
+  const showBrandToast = {
+    success: (msg: string) =>
+      toast.success(`âœ… ${msg}`, {
+        ...toastBase,
+        className:
+          "bg-[#f8f7e8] text-black border border-black/10",
+      }),
+    error: (msg: string) =>
+      toast.error(`âš ï¸ ${msg}`, {
+        ...toastBase,
+        className:
+          "bg-[#fff1f2] text-black border border-rose-200",
+      }),
+    loading: (msg: string) =>
+      toast.loading(msg, {
+        ...toastBase,
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        className:
+          "bg-black text-white border border-white/10",
+      }),
+  };
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanName) return showBrandToast.error("Enter your name.");
+    if (!cleanEmail) return showBrandToast.error("Enter your email.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return showBrandToast.error("Invalid email.");
+    }
+
+    if (loading) return;
+    setLoading(true);
+
+    const toastId = showBrandToast.loading("Subscribing...");
+
+    try {
+      const result = await subscribeGuest({
+        name: cleanName,
+        email: cleanEmail,
+        source,
+      });
+
+      toast.update(toastId, {
+        render: result?.message || "Youâ€™re in ðŸ’Œ",
+        type: "success",
+        isLoading: false,
+        autoClose: 2200,
+      });
+
+      setName("");
+      setEmail("");
+    } catch (err) {
+      toast.update(toastId, {
+        render:
+          err instanceof Error
+            ? err.message
+            : "Something went wrong.",
+        type: "error",
+        isLoading: false,
+        autoClose: 2800,
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+      
+      {/* Badge */}
+      <div className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-[#f8f7e8] px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-black dark:border-white/10 dark:bg-zinc-800 dark:text-white">
+        <Sparkles className="h-3 w-3 text-[#968e68]" />
+        {badgeText}
+      </div>
+
+      {/* Title */}
+      <h3 className="mt-2 text-[15px] font-extrabold leading-snug text-black dark:text-white">
+        {title}
+      </h3>
+
+      {/* Subtitle */}
+      <p className="mt-1 text-[12px] leading-[1.4] text-zinc-600 dark:text-zinc-400">
+        {subtitle}
+      </p>
+
+      {/* Form */}
+      <form onSubmit={handleSubmit} className="mt-3 space-y-2.5">
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Name"
+          required
+          className="w-full h-9 rounded-lg border border-zinc-300 bg-white px-3 text-[13px] text-black outline-none placeholder:text-zinc-400 focus:border-[#968e68] focus:ring-1 focus:ring-[#968e68]/30 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
+        />
+
+        <input
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="Email"
+          required
+          className="w-full h-9 rounded-lg border border-zinc-300 bg-white px-3 text-[13px] text-black outline-none placeholder:text-zinc-400 focus:border-[#968e68] focus:ring-1 focus:ring-[#968e68]/30 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
+        />
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="w-full h-9 rounded-lg bg-black text-[13px] font-semibold text-white transition hover:opacity-90 disabled:opacity-60 dark:bg-white dark:text-black"
+        >
+          {loading ? "..." : buttonText}
+        </button>
+      </form>
+
+      {/* Footer */}
+      <p className="mt-3 text-center text-[10px] text-zinc-500 dark:text-zinc-400">
+        {footerText}
+      </p>
+    </div>
+  );
+}
+
+========== src\components\subsribers.tsx ==========
+"use client";
+
+import { useMemo, useState, useEffect } from "react";
+import { toast } from "react-toastify";
+
+interface NewsletterCardProps {
+  title: string;
+  subtitle: string;
+  badgeText?: string;
+  buttonText?: string;
+  footerText?: string;
+}
+
+export default function NewsletterCard({
+  title,
+  subtitle,
+  badgeText = "Newsletter",
+  buttonText = "Subscribe",
+  footerText = "powered by fynaro tech",
+}: NewsletterCardProps) {
+  const [email, setEmail] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+
+  const STORAGE_KEY = "hasSeenSubscribePopup";
+
+  const apiUrl = useMemo(() => {
+    return (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+  }, []);
+
+  const toastBase = useMemo(
+    () => ({
+      position: "bottom-right" as const,
+      autoClose: 2800,
+      hideProgressBar: true,
+      closeOnClick: true,
+      pauseOnHover: true,
+      draggable: true,
+      theme: "colored" as const,
+      style: {
+        borderRadius: "14px",
+        boxShadow: "0 12px 30px rgba(0,0,0,.12)",
+        fontWeight: 800,
+        letterSpacing: ".01em",
+      },
+    }),
+    []
+  );
+
+  const showBrandToast = {
+    success: (msg: string) =>
+      toast.success(`âœ… ${msg}`, {
+        ...toastBase,
+        className:
+          "bg-gradient-to-b from-[#f8f7e8] to-[#f0efd8] text-black border border-black/10",
+      }),
+    error: (msg: string) =>
+      toast.error(`âš ï¸ ${msg}`, {
+        ...toastBase,
+        className:
+          "bg-gradient-to-b from-[#fff1f2] to-[#ffe4e6] text-black border border-rose-200",
+      }),
+    info: (msg: string) =>
+      toast.info(`âœ¨ ${msg}`, {
+        ...toastBase,
+        className:
+          "bg-gradient-to-b from-[#ecfeff] to-[#cffafe] text-black border border-cyan-200",
+      }),
+    loading: (msg: string) =>
+      toast.loading(msg, {
+        ...toastBase,
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        className:
+          "bg-gradient-to-b from-[#111827] to-[#0b1220] text-white border border-white/10",
+      }),
+  };
+
+  useEffect(() => {
+    // Only run on client
+    if (typeof window === "undefined") return;
+
+    const hasSeen = localStorage.getItem(STORAGE_KEY);
+    if (!hasSeen) {
+      const timer = setTimeout(() => {
+        setIsVisible(true);
+      }, 7000); // 7 seconds delay
+
+      return () => clearTimeout(timer);
+    }
+  }, []);
+
+  const markAsSeen = () => {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEY, "true");
+    }
+    setIsVisible(false);
+  };
+
+  const handleClose = () => {
+    markAsSeen();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      showBrandToast.error("Please enter your email.");
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      showBrandToast.error("That email doesnâ€™t look valid.");
+      return;
+    }
+
+    if (loading) return;
+    setLoading(true);
+
+    const toastId = showBrandToast.loading("Subscribing you to Daddieshinor Lettersâ€¦");
+
+    try {
+      const res = await fetch(`${apiUrl}/subscribe`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+
+      const text = await res.text();
+      let data: any = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok) {
+        const msg =
+          data?.detail ||
+          data?.message ||
+          (res.status === 409 ? "Youâ€™re already subscribed ðŸ’›" : "Subscription failed. Try again.");
+        throw new Error(msg);
+      }
+
+      toast.update(toastId, {
+        render: "Youâ€™re in! Welcome to the Letters ðŸ’Œ",
+        type: "success",
+        isLoading: false,
+        autoClose: 2600,
+        className:
+          "bg-gradient-to-b from-[#f8f7e8] to-[#f0efd8] text-black border border-black/10",
+      });
+
+      setEmail("");
+      markAsSeen(); // Auto-hide and mark seen on success
+    } catch (err: any) {
+      toast.update(toastId, {
+        render: err?.message || "Something went wrong. Please try again.",
+        type: "error",
+        isLoading: false,
+        autoClose: 3200,
+        className:
+          "bg-gradient-to-b from-[#fff1f2] to-[#ffe4e6] text-black border border-rose-200",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (!isVisible) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm transition-opacity duration-500"
+      onClick={handleClose}
+    >
+      <div
+        className="relative max-w-md w-full mx-4 animate-slide-up rounded-xl border border-zinc-200/80 bg-gradient-to-b from-[#f8f7e8] to-[#f0efd8] p-6 shadow-2xl dark:border-zinc-700/60 dark:from-zinc-900/90 dark:to-zinc-900/80"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Close button */}
+        <button
+          onClick={handleClose}
+          className="absolute top-4 right-4 z-10 text-2xl font-bold text-black/60 hover:text-black dark:text-white/60 dark:hover:text-white transition"
+          aria-label="Close subscribe popup"
+        >
+          Ã—
+        </button>
+
+        {/* Badge */}
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-white/90 px-3 py-1 text-[11px] font-black uppercase tracking-widest text-black/80 backdrop-blur-sm dark:border-white/10 dark:bg-zinc-950/80 dark:text-white/80">
+          {badgeText}
+        </div>
+
+        {/* Title */}
+        <h3 className="mt-4 text-xl font-black leading-tight">{title}</h3>
+
+        {/* Subtitle */}
+        <p className="mt-2 text-sm leading-relaxed text-black/70 dark:text-white/70">
+          {subtitle}
+        </p>
+
+        {/* Form */}
+        <form className="mt-5 flex items-center gap-2" onSubmit={handleSubmit}>
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="Email Address"
+            className="h-10 w-full rounded-lg border border-black/15 bg-white/90 px-3.5 text-sm outline-none focus:border-orange-500/40 focus:ring-2 focus:ring-orange-500/20 dark:border-white/15 dark:bg-zinc-800/90 dark:focus:border-orange-400/40 dark:focus:ring-orange-400/20"
+          />
+          <button
+            type="submit"
+            disabled={loading}
+            className="h-10 shrink-0 rounded-lg bg-gradient-to-b from-black to-zinc-900 px-5 text-sm font-black text-white hover:from-zinc-900 hover:to-black dark:from-white dark:to-zinc-200 dark:text-black dark:hover:from-zinc-200 dark:hover:to-white transition disabled:opacity-60"
+          >
+            {loading ? "Subscribing..." : buttonText}
+          </button>
+        </form>
+
+        {/* Footer */}
+        <div className="mt-5 flex justify-end text-[11px] text-black/40 dark:text-white/40">
+          <span>{footerText}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+========== src\app\lib\subscribeGuest.ts ==========
+"use client";
+
+import { getToken } from "firebase/app-check";
+import { getOrInitAppCheck } from "@/app/lib/firebase";
+
+type SubscribeGuestInput = {
+  email: string;
+  name?: string;
+  source?: string;
+};
+
+type SubscribeGuestResponse = {
+  ok: boolean;
+  message: string;
+  duplicate?: boolean;
+};
+
+export async function subscribeGuest({
+  email,
+  name = "",
+  source = "daddieshinor_modal",
+}: SubscribeGuestInput): Promise<SubscribeGuestResponse> {
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanName = name.trim();
+
+  if (!cleanEmail) {
+    throw new Error("Email is required.");
+  }
+
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(cleanEmail)) {
+    throw new Error("Please enter a valid email address.");
+  }
+
+  const appCheck = getOrInitAppCheck();
+
+  if (!appCheck) {
+    throw new Error("App Check failed to initialize.");
+  }
+
+  const { token } = await getToken(appCheck, false);
+
+  const response = await fetch("/api/subscribe", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Firebase-AppCheck": token,
+    },
+    body: JSON.stringify({
+      email: cleanEmail,
+      name: cleanName,
+      source,
+    }),
+  });
+
+  const data = (await response.json()) as SubscribeGuestResponse;
+
+  if (!response.ok) {
+    throw new Error(data.message || "Subscription failed.");
+  }
+
+  return data;
+}
+
+========== src\app\layout.tsx ==========
+import ImageProtection from "@/components/ImageProtection";
+import type { Metadata } from "next";
+import "../app/globals.css";
+import { AudioProvider } from "../components/audioProvider";
+import SiteMotion from "@/components/SiteMotion";
+import Toaster from "@/components/toaster";
+import { Providers } from "./providers";
+
+// Import your popup component (adjust path if needed, e.g., @/components/NewsletterCard)
+
+
+export const metadata: Metadata = {
+  title: "Daddieshinor",
+  description:
+    "Where tech meets thought â€” Africa's leading space for culture, branding, tech & life.",
+
+  metadataBase: new URL("https://www.daddieshinor.com"),
+
+  // Verification for Google Search Console (URL prefix property)
+  // Use ONLY the code string (no "google-site-verification=" prefix)
+  verification: {
+    google: "YV1g9ZuomNHfiGncDN38w7gygmaFHpRNpQLy2uG-otc",
+  },
+
+  openGraph: {
+    title: "Daddieshinor",
+    description:
+      "Where tech meets thought â€” Africa's leading space for culture, branding, tech & life.",
+    url: "https://www.daddieshinor.com",
+    siteName: "Daddieshinor",
+    images: [
+      {
+        url: "/opengraph-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Daddieshinor â€“ Tech, Culture & Thought",
+      },
+    ],
+    locale: "en_US",
+    type: "website",
+  },
+
+  twitter: {
+    card: "summary_large_image",
+    title: "Daddieshinor",
+    description:
+      "Where tech meets thought â€” Africa's leading space for culture, branding, tech & life.",
+    images: ["/opengraph-image.png"],
+  },
+
+  icons: {
+    icon: [
+      { url: "/DS.png", type: "image/png", sizes: "any" },
+    ],
+    apple: "/DS.png",
+    shortcut: "/DS.png",
+  },
+};
+
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var t=localStorage.getItem('theme');document.documentElement.classList.toggle('dark',t!=='light');}catch(e){document.documentElement.classList.add('dark');}})();` }} />
+        <link rel="icon" href="/DS.png" type="image/png" />
+        <link rel="apple-touch-icon" href="/DS.png" />
+        <link rel="shortcut icon" href="/DS.png" />
+        <link rel="icon" type="image/png" sizes="512x512" href="/DS.png" />
+      </head>
+
+      <body className="min-h-screen bg-white text-black dark:bg-black dark:text-white">
+        <Providers>  {/* â† PostHog wrapper added here */}
+          <AudioProvider>
+            <SiteMotion />
+            {children}
+            {/* Add the popup here â€“ it will overlay site-wide, appear after 7s for new visitors only */}
+           
+            <Toaster />
+          </AudioProvider>
+        </Providers>
+      <ImageProtection />
+</body>
+    </html>
+  );
+}
+
+========== src\app\page.tsx ==========
+// app/page.tsx
+
+// export default function MaintenancePage() {
+//   return (
+//     <main className="min-h-screen bg-black text-white flex items-center justify-center px-6">
+//       <div className="max-w-2xl text-center">
+//         <img
+//           src="/DS.png"
+//           alt="Daddieshinor"
+//           className="w-20 mx-auto mb-6"
+//         />
+
+//         <p className="uppercase tracking-[0.3em] text-sm text-zinc-400">
+//           Temporary Notice
+//         </p>
+
+//         <h1 className="text-4xl md:text-6xl font-bold mt-4">
+//           Daddieshinor is evolving.
+//         </h1>
+
+//         <p className="mt-6 text-zinc-300 leading-relaxed">
+//           We are rebuilding the platform to deliver a faster, sharper and more
+//           immersive experience across technology, culture, life and brands.
+//         </p>
+
+//         <div className="mt-10 flex justify-center gap-4">
+//           <a
+//             href="https://instagram.com/daddieshinorhq"
+//             className="px-6 py-3 border border-white rounded-full"
+//           >
+//             Instagram
+//           </a>
+
+//           <a
+//             href="/"
+//             className="px-6 py-3 bg-white text-black rounded-full"
+//           >
+//             Subscribe
+//           </a>
+//         </div>
+
+//         {/* Google AdSense */}
+       
+//       </div>
+//     </main>
+//   );
+// }
+
+
+
+
+import { Suspense } from "react";
+import type { Metadata } from "next";
+import Script from "next/script";
+
+import Header from "@/components/header";
+import Hero from "@/components/hero";
+import LatestSection from "@/components/latest";
+import BestNewMusic from "@/components/bestNewMusic";
+import TechSection from "@/components/TechSection";
+import NewsSection from "@/components/culturesection";
+import BrandsSection from "@/components/brand";
+import AllPostsIndex from "@/components/mobile-headline";
+import HeadlineIndex from "@/components/headline-layout";
+import { SubscribeModalTrigger } from "@/components/subscribepopup";
+import YouTubeEmbed from "@/components/youtube";
+import Footer from "@/components/footer";
+import MarqueeNote from "@/components/marqueeNote";
+import EditorialIntro from "@/components/EditorialIntro";
+
+export const metadata: Metadata = {
+  title: {
+    default: "Daddieshinor",
+    template: "%s | Daddieshinor",
+  },
+
+  description:
+    "A media platform exploring technology, culture, life, and brands with depth, clarity, and perspective â€” thoughtful essays, sharp analysis, and real-world insights from Africa and beyond.",
+
+  keywords: [
+    "tech culture blog",
+    "technology and culture insights",
+    "branding and identity analysis",
+    "modern life essays",
+    "African tech culture",
+    "thoughtful essays",
+    "creative thinking platform",
+    "startup and branding insights",
+    "Daddieshinor blog",
+  ],
+
+  metadataBase: new URL("https://www.daddieshinor.com"),
+
+  icons: {
+    icon: [
+      {
+        url: "/DS.png",
+        type: "image/png",
+        sizes: "any",
+      },
+      {
+        url: "/favicon.ico",
+        sizes: "any",
+      },
+    ],
+    apple: [
+      {
+        url: "/DS.png",
+        sizes: "180x180",
+      },
+      {
+        url: "/DS.png",
+        sizes: "any",
+      },
+    ],
+    shortcut: "/DS.png",
+  },
+
+  openGraph: {
+    title: "Daddieshinor â€” Ideas That Shape How We Think",
+    description:
+      "A media platform exploring technology, culture, life, and brands with depth, clarity, and perspective. Thoughtful essays, sharp analysis, and real-world insights from Africa and beyond.",
+    url: "https://www.daddieshinor.com",
+    siteName: "Daddieshinor",
+    type: "website",
+    locale: "en_US",
+    images: [
+      {
+        url: "/og-home.jpg",
+        width: 1200,
+        height: 630,
+        alt: "Daddieshinor â€“ Culture, Tech, Life & Branding",
+      },
+      {
+        url: "/DS.png",
+        width: 512,
+        height: 512,
+        alt: "Daddieshinor Logo",
+      },
+    ],
+  },
+
+  twitter: {
+    card: "summary_large_image",
+    title: "Daddieshinor â€” Ideas That Shape How We Think",
+    description:
+      "Essays and signals on culture, technology, life, and branding. Not noise â€” meaning.",
+    images: ["/og-home.jpg", "/DS.png"],
+    creator: "@daddieshinor",
+    site: "@daddieshinor",
+  },
+
+  alternates: {
+    canonical: "https://www.daddieshinor.com",
+  },
+
+  robots: {
+    index: true,
+    follow: true,
+  },
+};
+
+function HeroSkeleton() {
+  return (
+    <section
+      aria-label="Loading featured stories"
+      aria-busy="true"
+      className="w-full bg-[#f3f2ed] dark:bg-[#10120f]"
+    >
+      <div className="mx-auto max-w-[1440px] px-5 py-10 sm:px-7 md:py-14 lg:px-8 lg:py-16 xl:px-10">
+        <div className="grid grid-cols-1 items-start gap-10 motion-safe:animate-pulse lg:grid-cols-12 lg:gap-6 xl:gap-9">
+          <div className="min-w-0 space-y-6 lg:col-span-6">
+            <div className="flex items-center justify-between gap-4">
+              <div className="h-10 w-48 max-w-full rounded-full bg-zinc-200 dark:bg-zinc-800" />
+
+              <div className="hidden gap-2 sm:flex">
+                <div className="h-10 w-10 rounded-full bg-zinc-200 dark:bg-zinc-800" />
+                <div className="h-10 w-10 rounded-full bg-zinc-200 dark:bg-zinc-800" />
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <div className="h-16 w-full rounded-lg bg-zinc-200 dark:bg-zinc-800 lg:h-24" />
+              <div className="h-5 w-full rounded bg-zinc-200 dark:bg-zinc-800" />
+              <div className="h-5 w-4/5 rounded bg-zinc-200 dark:bg-zinc-800" />
+            </div>
+
+            <div className="aspect-[16/10] rounded-[26px] bg-zinc-200 dark:bg-zinc-800" />
+          </div>
+
+          <div className="min-w-0 space-y-6 lg:col-span-4">
+            <div className="h-14 w-48 max-w-full rounded-lg bg-zinc-200 dark:bg-zinc-800" />
+
+            {Array.from({ length: 5 }, (_, index) => (
+              <div key={index} className="flex gap-4">
+                <div className="h-20 w-20 shrink-0 rounded-xl bg-zinc-200 dark:bg-zinc-800" />
+
+                <div className="min-w-0 flex-1 space-y-3 py-2">
+                  <div className="h-3 w-16 rounded bg-zinc-200 dark:bg-zinc-800" />
+                  <div className="h-4 w-full rounded bg-zinc-200 dark:bg-zinc-800" />
+                  <div className="h-4 w-3/4 rounded bg-zinc-200 dark:bg-zinc-800" />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="min-w-0 space-y-5 lg:col-span-2">
+            <div className="aspect-[4/5] rounded-[24px] bg-zinc-200 dark:bg-zinc-800" />
+            <div className="h-48 rounded-[24px] bg-zinc-200 dark:bg-zinc-800" />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export default function Home() {
+  return (
+    <div className="ds-home relative min-h-screen w-full min-w-0 bg-[#D9DCD6] font-sans antialiased dark:bg-black">
+      <div className="sticky top-0 z-50 w-full">
+        <Header />
+      </div>
+
+      <MarqueeNote />
+
+      <main className="w-full min-w-0">
+        <EditorialIntro />
+
+        <div id="journal" className="scroll-mt-44">
+          <AllPostsIndex />
+        </div>
+
+        {/* Hero owns its full-width background and inner container. */}
+        <Suspense fallback={<HeroSkeleton />}>
+          <Hero />
+        </Suspense>
+
+        {/* Remaining sections retain their original content width. */}
+        <div className="ds-home-content mx-auto max-w-[1400px] px-5 sm:px-8 lg:px-12">
+          <div className="ds-home-sections mt-4 space-y-12 md:mt-8 md:space-y-16 lg:space-y-20">
+            <LatestSection />
+
+            <BestNewMusic />
+
+            <TechSection />
+
+            <NewsSection />
+
+            <BrandsSection />
+
+            <HeadlineIndex
+              title="All Posts"
+              description="Latest posts from all categories"
+            />
+
+            <div className="pt-2">
+              <SubscribeModalTrigger />
+            </div>
+          </div>
+        </div>
+
+        <div className="mx-auto mb-12 mt-14 w-full max-w-[1040px] px-5 sm:px-8 md:mt-20 lg:px-12">
+          <div className="mb-7 text-center">
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#827c5b]">Read â€¢ Think â€¢ Grow</p>
+            <h2 className="mt-2 text-2xl font-black tracking-tight text-[#191b19] dark:text-white sm:text-3xl">Beyond the written word.</h2>
+          </div>
+          <YouTubeEmbed
+            urlOrId="https://youtu.be/-U5dEdWouDY?si=u1fyqkI14-SpGvNl"
+            title="A different frequency."
+            description="Step away from the feed. A moment to watch, listen, and see things differently."
+            className="w-full"
+          />
+        </div>
+      </main>
+
+      <Footer />
+
+      <Script
+        id="organization-schema"
+        type="application/ld+json"
+        strategy="afterInteractive"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify({
+            "@context": "https://schema.org",
+            "@type": "Organization",
+            name: "Daddieshinor",
+            url: "https://www.daddieshinor.com",
+            logo: "https://www.daddieshinor.com/DS.png",
+            description:
+              "A media platform exploring technology, culture, life, and brands with depth, clarity, and perspective.",
+            sameAs: [
+              "https://instagram.com/daddieshinorhq",
+              "https://facebook.com/daddieshinor",
+              "https://tiktok.com/@daddieshinorhq",
+              "https://medium.com/@daddieshinor",
+            ],
+          }),
+        }}
+      />
+
+      <Script
+        id="website-schema"
+        type="application/ld+json"
+        strategy="afterInteractive"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify({
+            "@context": "https://schema.org",
+            "@type": "WebSite",
+            name: "Daddieshinor",
+            url: "https://www.daddieshinor.com",
+            description:
+              "Technology, culture, life, and brand insights.",
+          }),
+        }}
+      />
+    </div>
+  );
+}
