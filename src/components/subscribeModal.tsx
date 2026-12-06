@@ -1,8 +1,7 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Sparkles, X } from "lucide-react";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { ArrowRight, Check, Loader2, X } from "lucide-react";
 import { subscribeGuest } from "@/app/lib/subscribeGuest";
 
 const STORAGE_KEY = "daddieshinor_subscribe_seen_v1";
@@ -12,21 +11,46 @@ type SubscribeModalProps = {
   onClose: () => void;
 };
 
-export function SubscribeModal({ isOpen, onClose }: SubscribeModalProps) {
-  const [name, setName] = useState("");
+export function SubscribeModal({
+  isOpen,
+  onClose,
+}: SubscribeModalProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
   const [email, setEmail] = useState("");
-  const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [status, setStatus] = useState<
+    "idle" | "loading" | "success" | "error"
+  >("idle");
   const [message, setMessage] = useState("");
 
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  useEffect(() => {
+    const dialog = dialogRef.current;
 
-    const cleanName = name.trim();
+    if (!dialog) return;
+
+    if (isOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!isOpen && dialog.open) {
+      dialog.close();
+    }
+
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, [isOpen]);
+
+  const handleSubmit = async (
+    event: FormEvent<HTMLFormElement>
+  ) => {
+    event.preventDefault();
+
+    if (status === "loading") return;
+
     const cleanEmail = email.trim().toLowerCase();
 
-    if (!cleanName || !cleanEmail) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setStatus("error");
-      setMessage("Please enter your name and email.");
+      setMessage("Please enter a valid email address.");
       return;
     }
 
@@ -35,134 +59,271 @@ export function SubscribeModal({ isOpen, onClose }: SubscribeModalProps) {
 
     try {
       const result = await subscribeGuest({
-        name: cleanName,
         email: cleanEmail,
         source: "daddieshinor_modal",
       });
 
-      setStatus("success");
-      setMessage(result.message || "You’re in 💌");
-
-      setName("");
-      setEmail("");
-
-      if (typeof window !== "undefined") {
-        localStorage.setItem(STORAGE_KEY, "true");
-        sessionStorage.removeItem("daddieshinor_subscribe_closed_session");
+      if (!result.ok) {
+        throw new Error(
+          result.message || "Subscription failed."
+        );
       }
 
-      setTimeout(() => {
-        onClose();
-      }, 1800);
+      setStatus("success");
+
+      setMessage(
+        result.duplicate
+          ? "You are already part of our readership."
+          : "Thank you for becoming part of our readership."
+      );
+
+      setEmail("");
+
+      try {
+        localStorage.setItem(STORAGE_KEY, "true");
+      } catch {
+        // Subscription remains successful.
+      }
     } catch (error) {
       setStatus("error");
+
       setMessage(
         error instanceof Error
           ? error.message
-          : "Something went wrong. Please try again."
+          : "Unable to subscribe. Please try again."
       );
     }
   };
 
-  const internalClose = () => {
-    onClose();
-  };
-
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          <motion.button
-            type="button"
-            aria-label="Close subscribe modal overlay"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]"
-            onClick={internalClose}
-          />
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="edition-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+      className="
+        fixed inset-x-0 bottom-0 top-auto m-0
+        max-h-[90dvh] w-full max-w-none
+        overflow-y-auto rounded-t-2xl
+        border border-[#34342d]
+        bg-[#101010] p-0 text-[#f4f1e9]
+        shadow-2xl
+        backdrop:bg-black/70
+        backdrop:backdrop-blur-sm
+        sm:inset-0 sm:m-auto sm:h-fit
+        sm:w-[calc(100%-2rem)]
+        sm:max-w-[460px] sm:rounded-xl
+      "
+    >
+      <section className="relative px-7 py-8 sm:px-10 sm:py-10">
 
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 18 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 12 }}
-            transition={{ duration: 0.24, ease: "easeOut" }}
-            className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6 pointer-events-none"
+        {/* Publication identity */}
+        <div className="mb-7 flex items-center justify-between">
+          <span className="
+            text-[11px] font-semibold
+            tracking-[0.24em] text-[#c3bb61]
+          ">
+            DADDIESHINOR
+          </span>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close newsletter"
+            autoFocus
+            className="
+              flex h-10 w-10 items-center
+              justify-center rounded-full
+              border border-white/10
+              text-zinc-400 transition
+              hover:border-white/30 hover:text-white
+            "
           >
-            <div
-              className="pointer-events-auto relative w-full max-w-sm rounded-xl border border-zinc-200 bg-white p-4 shadow-[0_18px_60px_rgba(0,0,0,0.16)] dark:border-zinc-800 dark:bg-zinc-900"
-              onClick={(e) => e.stopPropagation()}
+            <X size={17} />
+          </button>
+        </div>
+
+        <div className="mb-7 h-px bg-white/10" />
+
+        {status === "success" ? (
+          <div className="py-5 text-center" role="status">
+
+            <div className="
+              mx-auto mb-6 flex h-14 w-14
+              items-center justify-center
+              rounded-full border border-[#c3bb61]
+              text-[#c3bb61]
+            ">
+              <Check size={24} />
+            </div>
+
+            <h2
+              id="edition-title"
+              className="font-serif text-3xl leading-tight"
             >
-              <button
-                onClick={internalClose}
-                className="absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50 hover:text-black dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
-                aria-label="Close"
-                type="button"
+              Welcome to the readership.
+            </h2>
+
+            <p className="mt-4 text-sm leading-relaxed text-zinc-400">
+              {message}
+            </p>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="
+                mt-8 w-full rounded-sm
+                bg-[#c3bb61] px-5 py-4
+                text-sm font-semibold text-[#101010]
+              "
+            >
+              Continue reading
+            </button>
+
+          </div>
+        ) : (
+          <>
+            {/* Editorial identity */}
+            <p className="
+              mb-4 text-[10px] font-medium
+              uppercase tracking-[0.25em]
+              text-[#c3bb61]
+            ">
+              The Daddieshinor Edition
+            </p>
+
+            <h2
+              id="edition-title"
+              className="
+                font-serif text-[36px] font-normal
+                leading-[1.12] tracking-tight
+                sm:text-[44px]
+              "
+            >
+              For minds that seek more.
+            </h2>
+
+            <p className="mt-5 text-sm leading-[1.8] text-zinc-400">
+              Beyond the headlines. Beyond the noise.
+              Thoughtful perspectives on technology,
+              culture, branding and life.
+            </p>
+
+            {/* Email-only subscription */}
+            <form
+              onSubmit={handleSubmit}
+              className="mt-7 space-y-3"
+            >
+              <label
+                htmlFor="edition-email"
+                className="sr-only"
               >
-                <X size={16} />
+                Email address
+              </label>
+
+              <input
+                id="edition-email"
+                type="email"
+                autoComplete="email"
+                required
+                maxLength={254}
+                value={email}
+                onChange={(event) =>
+                  setEmail(event.target.value)
+                }
+                placeholder="Your email address"
+                className="
+                  h-14 w-full rounded-sm
+                  border border-white/15
+                  bg-[#181818] px-4 text-base
+                  text-white outline-none
+                  placeholder:text-zinc-500
+                  transition focus:border-[#c3bb61]
+                "
+              />
+
+              <button
+                type="submit"
+                disabled={status === "loading"}
+                className="
+                  flex h-14 w-full items-center
+                  justify-center gap-3 rounded-sm
+                  bg-[#c3bb61] px-5 text-sm
+                  font-semibold text-[#101010]
+                  transition hover:bg-[#d4cc79]
+                  disabled:cursor-not-allowed
+                  disabled:opacity-60
+                "
+              >
+                {status === "loading" ? (
+                  <>
+                    <Loader2
+                      size={17}
+                      className="animate-spin"
+                    />
+                    Joining...
+                  </>
+                ) : (
+                  <>
+                    Join the readership
+                    <ArrowRight size={17} />
+                  </>
+                )}
               </button>
 
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-[#f8f7e8] px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-black dark:border-white/10 dark:bg-zinc-800 dark:text-white">
-                <Sparkles className="h-3 w-3 text-[#968e68]" />
-                Newsletter
-              </div>
-n
-              <h2 className="mt-2 pr-8 text-[15px] font-extrabold leading-snug text-black dark:text-white">
-                Stay in the loop
-              </h2>
-
-              <p className="mt-1 text-[12px] leading-[1.45] text-zninc-600 dark:text-zinc-400">
-               Get exclusive updates, tech insights & culture vibes straight to your inbox – no spam, promise 💌
-              </p>
-
-              <form onSubmit={handleSubmit} className="mt-3 space-y-2.5">
-                <input
-                  id="subscriber-name"
-                  type="text"
-                  placeholder="Name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-zinc-300 bg-white px-3 text-[13px] text-black outline-none placeholder:text-zinc-400 transition focus:border-[#968e68] focus:ring-1 focus:ring-[#968e68]/30 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
-                />
-
-                <input
-                  id="subscriber-email"
-                  type="email"
-                  placeholder="Email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  className="h-9 w-full rounded-lg border border-zinc-300 bg-white px-3 text-[13px] text-black outline-none placeholder:text-zinc-400 transition focus:border-[#968e68] focus:ring-1 focus:ring-[#968e68]/30 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
-                />
-
-                <button
-                  type="submit"
-                  disabled={status === "loading"}
-                  className="h-9 w-full rounded-lg bg-black text-[13px] font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-black"
+              {status === "error" && (
+                <p
+                  role="alert"
+                  className="text-xs text-rose-400"
                 >
-                  {status === "loading" ? "Subscribing..." : "Subscribe"}
-                </button>
+                  {message}
+                </p>
+              )}
+            </form>
 
-                {message && (
-                  <p
-                    className={`text-[12px] leading-relaxed ${
-                      status === "success"
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-rose-600 dark:text-rose-400"
-                    }`}
-                  >
-                    {message}
-                  </p>
-                )}
-              </form>
+            {/* Editorial promise */}
+            <p className="
+              mt-5 text-center text-[11px]
+              leading-relaxed text-zinc-400
+            ">
+              Independent thinking. Delivered to your inbox.
+            </p>
 
-              <p className="mt-3 text-center text-[10px] text-zinc-500 dark:text-zinc-400">
-                We respect your inbox. Unsubscribe anytime.
-              </p>
-            </div>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+            <p className="
+              mt-3 text-center text-[10px]
+              leading-relaxed text-zinc-500
+            ">
+              By joining, you agree to receive our newsletter.
+              <br />
+              <a
+                href="/privacy"
+                className="underline underline-offset-4"
+              >
+                Privacy policy
+              </a>
+            </p>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="
+                mt-6 w-full border-t border-white/10
+                pt-5 text-xs text-zinc-400
+                transition hover:text-white
+              "
+            >
+              Continue reading
+            </button>
+          </>
+        )}
+      </section>
+    </dialog>
   );
 }
