@@ -10,9 +10,8 @@ import { Providers } from "./providers";
 
 
 export const metadata: Metadata = {
-  title: "Daddieshinor",
-  description:
-    "Where tech meets thought — Africa's leading space for culture, branding, tech & life.",
+  title: "Daddieshinor — Ideas That Shape How We Think",
+  description: "An independent media publication on technology, culture, branding and life. Original essays and fresh perspectives from Africa and beyond.",
 
   metadataBase: new URL("https://www.daddieshinor.com"),
 
@@ -23,9 +22,8 @@ export const metadata: Metadata = {
   },
 
   openGraph: {
-    title: "Daddieshinor",
-    description:
-      "Where tech meets thought — Africa's leading space for culture, branding, tech & life.",
+    title: "Daddieshinor — Ideas That Shape How We Think",
+    description: "Daddieshinor is an independent media publication examining technology, culture, branding and life through original essays, critical thinking and an African perspective with global relevance.",
     url: "https://www.daddieshinor.com",
     siteName: "Daddieshinor",
     images: [
@@ -42,9 +40,8 @@ export const metadata: Metadata = {
 
   twitter: {
     card: "summary_large_image",
-    title: "Daddieshinor",
-    description:
-      "Where tech meets thought — Africa's leading space for culture, branding, tech & life.",
+    title: "Daddieshinor — Ideas That Shape How We Think",
+    description: "Daddieshinor is an independent media publication examining technology, culture, branding and life through original essays, critical thinking and an African perspective with global relevance.",
     images: ["/opengraph-image.png"],
   },
 

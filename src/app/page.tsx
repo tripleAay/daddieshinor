@@ -70,12 +70,11 @@ import EditorialIntro from "@/components/EditorialIntro";
 
 export const metadata: Metadata = {
   title: {
-    default: "Daddieshinor",
+    default: "Daddieshinor — Ideas That Shape How We Think",
     template: "%s | Daddieshinor",
   },
 
-  description:
-    "A media platform exploring technology, culture, life, and brands with depth, clarity, and perspective — thoughtful essays, sharp analysis, and real-world insights from Africa and beyond.",
+  description: "An independent media publication on technology, culture, branding and life. Original essays and fresh perspectives from Africa and beyond.",
 
   keywords: [
     "tech culture blog",
@@ -118,8 +117,7 @@ export const metadata: Metadata = {
 
   openGraph: {
     title: "Daddieshinor — Ideas That Shape How We Think",
-    description:
-      "A media platform exploring technology, culture, life, and brands with depth, clarity, and perspective. Thoughtful essays, sharp analysis, and real-world insights from Africa and beyond.",
+    description: "Daddieshinor is an independent media publication examining technology, culture, branding and life through original essays, critical thinking and an African perspective with global relevance.",
     url: "https://www.daddieshinor.com",
     siteName: "Daddieshinor",
     type: "website",
@@ -143,8 +141,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "Daddieshinor — Ideas That Shape How We Think",
-    description:
-      "Essays and signals on culture, technology, life, and branding. Not noise — meaning.",
+    description: "Daddieshinor is an independent media publication examining technology, culture, branding and life through original essays, critical thinking and an African perspective with global relevance.",
     images: ["/og-home.jpg", "/DS.png"],
     creator: "@daddieshinor",
     site: "@daddieshinor",
@@ -286,8 +283,7 @@ export default function Home() {
             name: "Daddieshinor",
             url: "https://www.daddieshinor.com",
             logo: "https://www.daddieshinor.com/DS.png",
-            description:
-              "A media platform exploring technology, culture, life, and brands with depth, clarity, and perspective.",
+            description: "An independent media publication on technology, culture, branding and life. Original essays and fresh perspectives from Africa and beyond.",
             sameAs: [
               "https://instagram.com/daddieshinorhq",
               "https://facebook.com/daddieshinor",
