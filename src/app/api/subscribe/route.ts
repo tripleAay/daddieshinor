@@ -1,84 +1,117 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
-import { getAdminAppCheck, getAdminDb } from "@/app/lib/firebaseAdmin";
+import { getAdminDb } from "@/app/lib/firebaseAdmin";
+
+export const runtime = "nodejs";
 
 function isValidEmail(email: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  return (
+    email.length <= 254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  );
 }
 
 function makeSubscriberDocId(email: string) {
-  return encodeURIComponent(email.trim().toLowerCase());
+  return encodeURIComponent(
+    email.trim().toLowerCase()
+  );
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const adminDb = getAdminDb();
-    const adminAppCheck = getAdminAppCheck();
+    // Parse request safely
+    const body = await req.json().catch(() => null);
 
-    const isDev = process.env.NODE_ENV !== "production";
-
-    if (!isDev) {
-      const appCheckToken = req.headers.get("X-Firebase-AppCheck");
-
-      if (!appCheckToken) {
-        return NextResponse.json(
-          { ok: false, message: "Missing App Check token." },
-          { status: 401 }
-        );
-      }
-
-      try {
-        await adminAppCheck.verifyToken(appCheckToken);
-      } catch {
-        return NextResponse.json(
-          { ok: false, message: "Invalid App Check token." },
-          { status: 401 }
-        );
-      }
-    }
-
-    const body = await req.json();
-
-    const email = String(body?.email || "").trim().toLowerCase();
-    const name = String(body?.name || "").trim();
-    const source = String(body?.source || "daddieshinor_modal").trim();
-
-    if (!email || !isValidEmail(email)) {
+    if (!body || typeof body.email !== "string") {
       return NextResponse.json(
-        { ok: false, message: "Please enter a valid email address." },
+        {
+          ok: false,
+          message: "Please enter a valid email address.",
+        },
         { status: 400 }
       );
     }
 
-    const docId = makeSubscriberDocId(email);
-    const subscriberRef = adminDb.collection("subscribers").doc(docId);
-    const existingDoc = await subscriberRef.get();
+    const email = body.email.trim().toLowerCase();
 
-    if (existingDoc.exists) {
-      return NextResponse.json({
-        ok: true,
-        duplicate: true,
-        message: "This email is already subscribed.",
-      });
+    const name =
+      typeof body.name === "string"
+        ? body.name.trim().slice(0, 100)
+        : "";
+
+    const source =
+      typeof body.source === "string"
+        ? body.source.trim().slice(0, 100) ||
+          "daddieshinor_modal"
+        : "daddieshinor_modal";
+
+    // Validate email
+    if (!email || !isValidEmail(email)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          message: "Please enter a valid email address.",
+        },
+        { status: 400 }
+      );
     }
 
-    await subscriberRef.set({
-      email,
-      name,
-      source,
-      createdAt: FieldValue.serverTimestamp(),
-    });
+    // Connect to Firebase
+    const adminDb = getAdminDb();
 
-    return NextResponse.json({
-      ok: true,
-      duplicate: false,
-      message: "Thank you! You've been subscribed.",
-    });
-  } catch (error) {
-    console.error("Subscribe API error:", error);
+    const docId = makeSubscriberDocId(email);
+
+    const subscriberRef = adminDb
+      .collection("subscribers")
+      .doc(docId);
+
+    // Prevent simultaneous duplicate registrations
+    const duplicate = await adminDb.runTransaction(
+      async (transaction) => {
+        const existingDoc = await transaction.get(
+          subscriberRef
+        );
+
+        if (existingDoc.exists) {
+          return true;
+        }
+
+        transaction.create(subscriberRef, {
+          email,
+          name,
+          source,
+          status: "pending",
+          consent: true,
+          verified: false,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        return false;
+      }
+    );
 
     return NextResponse.json(
-      { ok: false, message: "Something went wrong. Please try again." },
+      {
+        ok: true,
+        duplicate,
+        message: duplicate
+          ? "You are already part of our readership."
+          : "Thank you for becoming part of our readership.",
+      },
+      { status: 200 }
+    );
+
+  } catch (error) {
+    console.error("Subscription API error:", error);
+
+    return NextResponse.json(
+      {
+        ok: false,
+        message:
+          "Unable to subscribe. Please try again.",
+      },
       { status: 500 }
     );
   }

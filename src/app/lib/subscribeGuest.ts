@@ -1,7 +1,3 @@
-"use client";
-
-import { getToken } from "firebase/app-check";
-import { getOrInitAppCheck } from "@/app/lib/firebase";
 
 type SubscribeGuestInput = {
   email: string;
@@ -9,55 +5,37 @@ type SubscribeGuestInput = {
   source?: string;
 };
 
-type SubscribeGuestResponse = {
+type SubscribeGuestResult = {
   ok: boolean;
-  message: string;
   duplicate?: boolean;
+  message?: string;
 };
 
-export async function subscribeGuest({
-  email,
-  name = "",
-  source = "daddieshinor_modal",
-}: SubscribeGuestInput): Promise<SubscribeGuestResponse> {
-  const cleanEmail = email.trim().toLowerCase();
-  const cleanName = name.trim();
+export async function subscribeGuest(
+  input: SubscribeGuestInput
+): Promise<SubscribeGuestResult> {
+  try {
+    const response = await fetch("/api/subscribe", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+      cache: "no-store",
+    });
 
-  if (!cleanEmail) {
-    throw new Error("Email is required.");
+    const data = await response.json();
+
+    return {
+      ok: response.ok && data.ok === true,
+      duplicate: data.duplicate === true,
+      message: data.message,
+    };
+  } catch {
+    return {
+      ok: false,
+      message:
+        "Unable to subscribe. Please try again.",
+    };
   }
-
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(cleanEmail)) {
-    throw new Error("Please enter a valid email address.");
-  }
-
-  const appCheck = getOrInitAppCheck();
-
-  if (!appCheck) {
-    throw new Error("App Check failed to initialize.");
-  }
-
-  const { token } = await getToken(appCheck, false);
-
-  const response = await fetch("/api/subscribe", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Firebase-AppCheck": token,
-    },
-    body: JSON.stringify({
-      email: cleanEmail,
-      name: cleanName,
-      source,
-    }),
-  });
-
-  const data = (await response.json()) as SubscribeGuestResponse;
-
-  if (!response.ok) {
-    throw new Error(data.message || "Subscription failed.");
-  }
-
-  return data;
 }
