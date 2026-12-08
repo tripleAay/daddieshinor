@@ -1,203 +1,230 @@
-// src/app/privacy/page.tsx
+import type { Metadata } from "next";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 
+export const metadata: Metadata = {
+  title: "Privacy Policy | Daddieshinor",
+  description:
+    "Learn how Daddieshinor collects, uses and protects your personal information.",
+  alternates: {
+    canonical: "https://www.daddieshinor.com/privacy",
+  },
+};
+
+const sections = [
+  {
+    id: "information",
+    title: "Information we collect",
+    paragraphs: [
+      "We collect information you voluntarily provide when subscribing to Daddieshinor Letters, contacting us or interacting with our publication. This may include your name, email address and correspondence.",
+      "When you visit our website, certain technical information may also be collected, including your IP address, device type, browser, referral source and browsing activity.",
+    ],
+  },
+  {
+    id: "usage",
+    title: "How we use information",
+    paragraphs: [
+      "We use personal information to deliver newsletters, respond to inquiries, improve our editorial experience, understand readership and maintain the security of our platform.",
+      "Where applicable, we process information based on your consent, our legitimate interests or our legal obligations.",
+      "We do not sell or rent your personal information.",
+    ],
+  },
+  {
+    id: "cookies",
+    title: "Cookies and preferences",
+    paragraphs: [
+      "Our website may use cookies and similar technologies to remember preferences, support essential functionality and understand how readers interact with our content.",
+      "You can manage or disable cookies through your browser settings. Where required, we will request your consent before using non-essential cookies.",
+    ],
+  },
+  {
+    id: "third-parties",
+    title: "Third-party services",
+    paragraphs: [
+      "We may work with third-party providers for website hosting, analytics, newsletter delivery and other essential services.",
+      "Our articles may also contain external links or embedded media. These services operate under their own privacy policies, which we encourage you to review.",
+      "Some providers may process information outside Nigeria. Where required, appropriate safeguards apply to international data transfers.",
+    ],
+  },
+  {
+    id: "retention",
+    title: "Data retention and security",
+    paragraphs: [
+      "We retain personal information only for as long as reasonably necessary to fulfil the purposes for which it was collected or to meet applicable legal obligations.",
+      "We take reasonable technical and organisational measures to protect personal information against unauthorised access, loss or misuse. However, no online system can guarantee absolute security.",
+    ],
+  },
+  {
+    id: "rights",
+    title: "Your privacy rights",
+    paragraphs: [
+      "Subject to applicable data protection laws, you may request access to, correction of or deletion of your personal information. You may also object to certain processing activities, request restrictions or withdraw your consent.",
+      "You can unsubscribe from our newsletter at any time using the link provided in our emails.",
+      "You may also lodge a complaint with the Nigeria Data Protection Commission or another applicable supervisory authority.",
+    ],
+  },
+  {
+    id: "changes",
+    title: "Changes to this policy",
+    paragraphs: [
+      "We may revise this policy as our publication, services or legal obligations evolve. Any updates will be published on this page with a revised date.",
+    ],
+  },
+];
+
 export default function PrivacyPolicyPage() {
   return (
-    <article className="min-h-screen bg-[#D9DCD6] text-black dark:bg-black dark:text-white">
-      {/* Fixed Header */}
-      <div className="fixed top-0 left-0 right-0 z-50 border-b border-zinc-200 bg-white/85 backdrop-blur dark:border-zinc-800 dark:bg-black/75">
+    <div className="min-h-screen bg-[#F8F8F5] text-[#171717] dark:bg-[#0B0B0B] dark:text-[#F2F2F2]">
+      {/* Header */}
+      <div className="fixed inset-x-0 top-0 z-50 border-b border-black/[0.06] bg-[#F8F8F5]/95 backdrop-blur-xl dark:border-white/10 dark:bg-[#0B0B0B]/95">
         <Header />
       </div>
 
-      {/* Spacer */}
       <div className="h-[var(--header-height,80px)]" />
 
-      <main className="px-5 py-16 md:py-24">
-        <div className="mx-auto max-w-[1100px]">
-          {/* Intro */}
-          <header className="mb-20 max-w-[720px]">
-            <div className="mb-6 h-1 w-20 rounded-full bg-black dark:bg-white" />
+      <main className="mx-auto max-w-[1120px] px-6 pb-24 pt-14 md:px-10 md:pt-24">
 
-            <h1 className="text-4xl md:text-6xl font-black tracking-tight leading-tight">
-              Privacy Policy
-            </h1>
+        {/* Page introduction */}
+        <header className="border-b border-black/10 pb-12 dark:border-white/10 md:pb-16">
 
-            <p className="mt-8 text-xl md:text-2xl leading-relaxed text-zinc-700 dark:text-zinc-300">
-              We take your privacy seriously. This policy explains what we collect, how we use it, and how we protect it.
+          <div className="mb-6 flex items-center gap-3">
+            <span className="h-[2px] w-8 bg-[#c3bb61]" />
+
+            <span className="text-[10px] font-semibold uppercase tracking-[0.25em] text-neutral-500 dark:text-neutral-400">
+              Daddieshinor / Legal
+            </span>
+          </div>
+
+          <h1 className="text-[44px] font-semibold leading-[1.05] tracking-[-0.055em] sm:text-6xl md:text-[76px]">
+            Privacy Policy<span className="text-[#c3bb61]">.</span>
+          </h1>
+
+          <p className="mt-6 max-w-[560px] text-[16px] leading-[1.8] text-neutral-600 dark:text-neutral-400 md:text-lg">
+            Your privacy matters. Here is how we collect, use
+            and protect your information when you engage with
+            Daddieshinor.
+          </p>
+
+          <p className="mt-6 text-xs text-neutral-500 dark:text-neutral-500">
+            Last updated: December 2026
+          </p>
+        </header>
+
+        {/* Editorial layout */}
+        <div className="grid items-start gap-12 pt-12 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-20 lg:pt-16">
+
+          {/* Desktop navigation */}
+          <aside className="sticky top-[120px] hidden lg:block">
+            <p className="mb-6 text-[10px] font-semibold uppercase tracking-[0.2em] text-neutral-500">
+              On this page
             </p>
-          </header>
 
-          {/* Main Content */}
-          <div className="mx-auto max-w-[720px] space-y-20">
-            {/* Last Updated */}
-            <section className="space-y-6">
-              <p className="text-sm text-zinc-500 dark:text-zinc-400">
-                Last updated: February 2026
-              </p>
+            <nav
+              aria-label="Privacy policy sections"
+              className="space-y-4 border-l border-black/10 pl-5 dark:border-white/10"
+            >
+              {sections.map((section) => (
+                <a
+                  key={section.id}
+                  href={`#${section.id}`}
+                  className="block text-[13px] leading-relaxed text-neutral-500 transition-colors hover:text-black dark:text-neutral-400 dark:hover:text-white"
+                >
+                  {section.title}
+                </a>
+              ))}
 
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                Daddieshinor is committed to protecting your privacy. This Privacy Policy outlines the types of personal information we collect when you visit our site, subscribe to our newsletter, or interact with our content, and how we use, store, and protect that information.
-              </p>
-            </section>
+              <a
+                href="#contact"
+                className="block text-[13px] text-neutral-500 transition-colors hover:text-black dark:text-neutral-400 dark:hover:text-white"
+              >
+                Contact
+              </a>
+            </nav>
+          </aside>
 
-            {/* Information We Collect */}
-            <section className="space-y-6">
-              <h2 className="text-3xl font-black tracking-tight">
-                1. Information We Collect
-              </h2>
+          {/* Policy content */}
+          <article className="max-w-[700px]">
 
-              <div className="space-y-6">
-                <div>
-                  <h3 className="text-2xl font-bold">
-                    Information You Provide
-                  </h3>
-                  <p className="mt-3 text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                    When you subscribe to Daddieshinor Letters or contact us, we may collect:
-                  </p>
-                  <ul className="mt-4 space-y-3 text-lg text-zinc-700 dark:text-zinc-300">
-                    <li>— Your email address</li>
-                    <li>— Your name (if provided)</li>
-                    <li>— Any message or details you send us</li>
-                  </ul>
-                </div>
+            <p className="mb-12 text-[16px] leading-[1.85] text-neutral-600 dark:text-neutral-400">
+              Daddieshinor is an independent digital publication.
+              This policy explains how we handle personal information
+              across our website, newsletters and editorial services.
+            </p>
 
-                <div>
-                  <h3 className="text-2xl font-bold">
-                    Automatically Collected Information
-                  </h3>
-                  <p className="mt-3 text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                    When you visit our site, we may automatically collect:
-                  </p>
-                  <ul className="mt-4 space-y-3 text-lg text-zinc-700 dark:text-zinc-300">
-                    <li>— IP address and browser/device type</li>
-                    <li>— Pages visited and time spent</li>
-                    <li>— Referral source (where you came from)</li>
-                    <li>— Cookies and similar tracking technologies (see Cookies section)</li>
-                  </ul>
-                </div>
-              </div>
-            </section>
+            <div className="space-y-12 md:space-y-14">
+              {sections.map((section, index) => (
+                <section
+                  key={section.id}
+                  id={section.id}
+                  className="scroll-mt-[130px]"
+                >
+                  <div className="mb-5 flex items-baseline gap-4">
 
-            {/* How We Use Your Information */}
-            <section className="space-y-6">
-              <h2 className="text-3xl font-black tracking-tight">
-                2. How We Use Your Information
-              </h2>
+                    <span className="shrink-0 font-mono text-xs text-neutral-500">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
 
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                We use your information only for the following purposes:
-              </p>
+                    <h2 className="text-[23px] font-semibold leading-tight tracking-[-0.035em] md:text-[27px]">
+                      {section.title}
+                    </h2>
 
-              <ul className="space-y-3 text-lg text-zinc-700 dark:text-zinc-300">
-                <li>— To deliver our newsletter and content updates</li>
-                <li>— To respond to your messages or inquiries</li>
-                <li>— To improve our site, content, and user experience</li>
-                <li>— To understand how visitors use our site (anonymized analytics)</li>
-                <li>— To prevent spam, abuse, or security issues</li>
-              </ul>
+                  </div>
 
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                We never sell, rent, or trade your personal information to third parties.
-              </p>
-            </section>
-
-            {/* Cookies & Tracking */}
-            <section className="space-y-6">
-              <h2 className="text-3xl font-black tracking-tight">
-                3. Cookies & Similar Technologies
-              </h2>
-
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                We use minimal cookies and tracking technologies to enhance your experience:
-              </p>
-
-              <ul className="space-y-3 text-lg text-zinc-700 dark:text-zinc-300">
-                <li>— Essential cookies (to remember your preferences like dark mode)</li>
-                <li>— Analytics cookies (anonymous usage data via privacy-friendly tools)</li>
-              </ul>
-
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                You can control cookies through your browser settings. We do not use targeted advertising cookies.
-              </p>
-            </section>
-
-            {/* Third Parties */}
-            <section className="space-y-6">
-              <h2 className="text-3xl font-black tracking-tight">
-                4. Third-Party Services
-              </h2>
-
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                We use trusted third-party services to operate our site:
-              </p>
-
-              <ul className="space-y-3 text-lg text-zinc-700 dark:text-zinc-300">
-                <li>— Newsletter delivery (e.g., via a secure provider)</li>
-                <li>— Analytics (privacy-focused, anonymized)</li>
-                <li>— Hosting & infrastructure (secure cloud providers)</li>
-              </ul>
-
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                These services are bound by strict privacy agreements and do not use your data for their own purposes.
-              </p>
-            </section>
-
-            {/* Your Rights */}
-            <section className="space-y-6">
-              <h2 className="text-3xl font-black tracking-tight">
-                5. Your Rights
-              </h2>
-
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                You have the right to:
-              </p>
-
-              <ul className="space-y-3 text-lg text-zinc-700 dark:text-zinc-300">
-                <li>— Access, correct, or delete your personal data</li>
-                <li>— Unsubscribe from our newsletter at any time</li>
-                <li>— Object to certain uses of your data</li>
-              </ul>
-
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                To exercise these rights, email us at hello@daddieshinor.com.
-              </p>
-            </section>
-
-            {/* Changes to Policy */}
-            <section className="space-y-6">
-              <h2 className="text-3xl font-black tracking-tight">
-                6. Changes to This Policy
-              </h2>
-
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                We may update this policy from time to time. Changes will be posted here with the updated date. We encourage you to review it periodically.
-              </p>
-
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                Continued use of our site after changes constitutes acceptance of the updated policy.
-              </p>
-            </section>
+                  <div className="space-y-4">
+                    {section.paragraphs.map((paragraph, i) => (
+                      <p
+                        key={i}
+                        className="text-[15px] leading-[1.9] text-neutral-600 dark:text-neutral-400 md:text-[16px]"
+                      >
+                        {paragraph}
+                      </p>
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
 
             {/* Contact */}
-            <section className="space-y-6 pt-8 border-t border-zinc-200 dark:border-zinc-800">
-              <h2 className="text-3xl font-black tracking-tight">
-                Questions?
+            <section
+              id="contact"
+              className="mt-16 scroll-mt-[130px] border-t border-black/10 pt-10 dark:border-white/10"
+            >
+              <span className="mb-4 block text-[10px] font-semibold uppercase tracking-[0.2em] text-neutral-500">
+                Get in touch
+              </span>
+
+              <h2 className="text-3xl font-semibold tracking-tight">
+                Privacy enquiries.
               </h2>
 
-              <p className="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                If you have any questions about this Privacy Policy or our practices, contact us at:
+              <p className="mt-4 max-w-[480px] text-[15px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+                For questions about this policy or requests
+                concerning your personal information, contact
+                our editorial team.
               </p>
 
-              <p className="text-xl font-semibold text-[#968e68]">
+              <a
+                href="mailto:hello@daddieshinor.com"
+                className="mt-6 inline-flex items-center gap-3 border-b border-[#c3bb61] pb-1 text-[15px] font-medium transition-opacity hover:opacity-60"
+              >
                 hello@daddieshinor.com
-              </p>
+                <span aria-hidden="true">↗</span>
+              </a>
             </section>
-          </div>
+
+            {/* End mark */}
+            <div className="mt-16 flex items-center gap-3">
+              <span className="h-2 w-2 bg-[#c3bb61]" />
+              <span className="text-[10px] uppercase tracking-[0.2em] text-neutral-500">
+                Daddieshinor
+              </span>
+            </div>
+
+          </article>
         </div>
       </main>
 
       <Footer />
-    </article>
+    </div>
   );
 }
